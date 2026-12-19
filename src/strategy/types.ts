@@ -1,0 +1,85 @@
+export type PriceField = 'open' | 'high' | 'low' | 'close' | 'volume';
+
+/** 條件式左右兩邊可以放的東西: 價格欄位 / 指標輸出 / 固定數值 */
+export type Operand =
+  | { kind: 'price'; field: PriceField }
+  | { kind: 'indicator'; defId: string; params: Record<string, number>; output: string }
+  | { kind: 'value'; value: number };
+
+export type CompareOp = 'gt' | 'lt' | 'gte' | 'lte' | 'crossAbove' | 'crossBelow';
+
+export interface Condition {
+  id: string;
+  left: Operand;
+  op: CompareOp;
+  right: Operand;
+}
+
+export interface RuleGroup {
+  logic: 'and' | 'or';
+  conditions: Condition[];
+}
+
+import type { Timeframe } from '../api';
+
+export const INTRADAY_TFS: Timeframe[] = ['60m', '5m'];
+export const isIntraday = (tf: Timeframe) => INTRADAY_TFS.includes(tf);
+
+/** 盤中 (60分/5分) 策略專用設定 */
+export interface IntradaySettings {
+  flatAtClose: boolean; // 當沖: 每日最後一根 K 棒收盤強制平倉, 不留倉過夜
+  entryStart: string | null; // 'HH:MM' 最早進場時間 (成交時間)
+  entryEnd: string | null; // 'HH:MM' 最晚進場時間
+}
+
+/**
+ * 雙標的反手 (例如 SOXL / SOXS): 共用一筆資金, 同時只持有一檔.
+ * 標的 A 用策略原本的 entry / exit, 標的 B 用 entryB / exitB; 條件各自用自己的 K 線與指標計算.
+ */
+export interface PairSettings {
+  symbolA: string;
+  symbolB: string;
+  entryB: RuleGroup;
+  exitB: RuleGroup;
+  /** true = B 的買賣條件也用 A 的 K 線與指標計算 (例如 SOXS 看 SOXL 的均線) */
+  bUsesA?: boolean;
+}
+
+export interface Strategy {
+  id: string;
+  name: string;
+  timeframe: Timeframe; // 策略使用的 K 線週期 (與圖表週期無關)
+  intraday: IntradaySettings;
+  direction: 'long' | 'short';
+  entry: RuleGroup;
+  exit: RuleGroup;
+  stopLossPct: number | null; // 停損 %, null = 不使用
+  takeProfitPct: number | null; // 停利 %
+  initialCapital: number;
+  sizing: { mode: 'percent' | 'shares' | 'amount'; value: number };
+  feePct: number; // 手續費 % (買賣各收一次)
+  minFee: number; // 每筆最低手續費
+  taxPct: number; // 交易稅 % (僅賣出時收)
+  dayTradeTaxPct: number; // 當沖交易稅 % (同一天買賣時取代 taxPct; 台股現股當沖 0.15%)
+  fillAt: 'nextOpen' | 'close'; // 訊號成立後的成交價
+  startDate: string | null; // 'YYYY-MM-DD', 只回測此日之後
+  endDate?: string | null; // 'YYYY-MM-DD', 回測到此日 (含) 為止; 空白 = 到最新
+  pair?: PairSettings | null; // 有設定 = 雙標的反手策略 (只做多)
+}
+
+export const OP_LABEL: Record<CompareOp, string> = {
+  gt: '>',
+  lt: '<',
+  gte: '≥',
+  lte: '≤',
+  crossAbove: '向上穿越',
+  crossBelow: '向下穿越',
+};
+
+export const PRICE_LABEL: Record<PriceField, string> = {
+  open: '開盤價',
+  high: '最高價',
+  low: '最低價',
+  close: '收盤價',
+  volume: '成交量',
+};
