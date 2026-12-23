@@ -32,7 +32,7 @@ TA-Lib 參考值重新產生: `python scripts/gen_talib_reference.py` (需 `pip 
 npm run verify:backtest   # 需先 npm run dev (會向本機 API 抓 K 線)
 ```
 
-`scripts/backtest-export.ts` 用 PoorFolio 的回測引擎跑 7 個情境 (台股/美股、日線/60 分、停損停利、資金比例/固定金額、小本金最低手續費、雙標的反手),
+`scripts/backtest-export.ts` 用 PoorFolio 的回測引擎跑 8 個情境 (台股/美股、日線/60 分、停損停利、資金比例/固定金額/依波動率、小本金最低手續費、雙標的反手、只當訊號的標的),
 `scripts/verify_backtest.py` 以 Python 標準函式庫依交易規則從頭重算, 逐筆比對交易、逐根比對權益曲線, 以及淨利 %、年化、最大回撤、勝率、買進持有 %.
 
 報酬 % 的定義:

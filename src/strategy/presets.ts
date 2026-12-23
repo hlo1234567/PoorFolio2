@@ -423,6 +423,36 @@ export function soxsMacd60Strategy(): Strategy {
 }
 const SOXS_MACD60_NAME = '60分 SOXS MACD (0 軸上不賣, 2026/7 起)';
 
+/**
+ * QQQ 收盤創 10 日新低 → 隔天開盤買 SOXL; QQQ 收盤站上 5 日均線 → 隔天開盤賣. QQQ 只當訊號, 不交易.
+ * 部位 = min(100%, 80% ÷ SOXL 近 20 日年化波動率), 進場時決定. feePct 0.05% 當作滑價.
+ * 注意: 這是從上萬種規則中事後挑出的候選, 2010~2019 落後買進持有; 先用模擬單追蹤, 不要再調參數.
+ */
+export function qqqDipSoxlStrategy(): Strategy {
+  return {
+    ...base(),
+    id: uid(),
+    name: QQQ_DIP_NAME,
+    initialCapital: 1000,
+    sizing: { mode: 'vol', value: 80 },
+    feePct: 0.05,
+    minFee: 0,
+    taxPct: 0,
+    dayTradeTaxPct: 0,
+    startDate: '2010-06-01',
+    entry: { logic: 'and', conditions: [] },
+    exit: { logic: 'and', conditions: [] },
+    pair: {
+      symbolA: 'QQQ',
+      symbolB: 'SOXL',
+      bUsesA: true,
+      entryB: { logic: 'and', conditions: [cond(price('close'), 'lte', ind('closeRange', { length: 10 }, 'low'))] },
+      exitB: { logic: 'and', conditions: [cond(price('close'), 'gt', ind('sma', { length: 5 }))] },
+    },
+  };
+}
+const QQQ_DIP_NAME = 'QQQ 急跌買 SOXL (依波動率)';
+
 // 要補給已有存檔使用者的策略. 較舊的旗標曾在策略未加入時就被寫入 (StrictMode / 熱更新), 改用 v2 鍵重新補一次
 const SEEDS: [string, string, () => Strategy][] = [
   ['macdHist', MACD_HIST_NAME, macdHistStrategy],
@@ -444,6 +474,7 @@ const SEEDS: [string, string, () => Strategy][] = [
   ['soxsBySoxl', SOXS_BY_SOXL_NAME, soxsBySoxlSma60Strategy],
   ['soxsSma60', SOXS_SMA60_NAME, soxsSma60Strategy],
   ['soxsMacd60', SOXS_MACD60_NAME, soxsMacd60Strategy],
+  ['qqqDipSoxl', QQQ_DIP_NAME, qqqDipSoxlStrategy],
 ];
 const seedFlag = (key: string) => `pf.seeded.v2.${key}`;
 const pendingSeeds = () => {

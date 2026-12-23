@@ -252,6 +252,7 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
             <div className="pair-note muted">
               兩檔共用一筆資金、同時只持有一檔 (只做多)。持有其中一檔時，另一檔的買進訊號一出現就先賣出、再用賣出所得反手買進；
               空手時哪一檔的買進條件成立就買哪一檔。條件預設各自用該檔自己的 K 線與指標計算，也可以勾選讓 B 改用 A 的指標。
+              A 不設買進條件時只當訊號來源，買進持有改以 B 比較。
             </div>
             <div className="pair-leg">
               <div className="pair-leg-head">
@@ -291,13 +292,17 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
           </label>
           <label className="field">
             <span>每次下單</span>
-            <select value={s.sizing.mode} onChange={(e) => set('sizing', { mode: e.target.value as Strategy['sizing']['mode'], value: e.target.value === 'percent' ? 100 : e.target.value === 'shares' ? 1000 : 100000 })}>
+            <select value={s.sizing.mode} onChange={(e) => set('sizing', { mode: e.target.value as Strategy['sizing']['mode'], value: { percent: 100, shares: 1000, amount: 100000, vol: 80 }[e.target.value as Strategy['sizing']['mode']] })}>
               <option value="percent">資金比例 %</option>
               <option value="shares">固定股數</option>
               <option value="amount">固定金額</option>
+              <option value="vol">依波動率 (目標 %)</option>
             </select>
             <NumInput value={s.sizing.value} min={0} width={90} onChange={(v) => set('sizing', { ...s.sizing, value: v })} />
           </label>
+          {s.sizing.mode === 'vol' && (
+            <div className="muted">資金比例 = 目標 ÷ 近 20 根年化波動率，最多 100%；進場時決定，持有期間不調整</div>
+          )}
         </div>
 
         <div className="settings-block">

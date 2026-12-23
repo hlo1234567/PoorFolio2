@@ -206,6 +206,25 @@ export const INDICATORS: IndicatorDef[] = [
     },
   },
   {
+    id: 'closeRange',
+    name: '收盤高低',
+    title: 'N 日最低 / 最高收盤',
+    overlay: true,
+    // 含當根: 「收盤價 ≤ 最低收盤」= 收盤創 N 日新低
+    params: [P('length', '週期', 10)],
+    outputs: [
+      { key: 'low', label: '最低收盤', color: '#ef5350', style: 'line', lineWidth: 1 },
+      { key: 'high', label: '最高收盤', color: '#26a69a', style: 'line', lineWidth: 1 },
+    ],
+    compute: (c, p) => {
+      const v = closes(c);
+      return {
+        low: v.map((_, i) => (i < p.length - 1 ? null : lowest(v, p.length, i))),
+        high: v.map((_, i) => (i < p.length - 1 ? null : highest(v, p.length, i))),
+      };
+    },
+  },
+  {
     id: 'sar',
     name: 'SAR',
     title: '拋物線轉向 Parabolic SAR',

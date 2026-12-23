@@ -35,6 +35,7 @@ export interface IntradaySettings {
 /**
  * 雙標的反手 (例如 SOXL / SOXS): 共用一筆資金, 同時只持有一檔.
  * 標的 A 用策略原本的 entry / exit, 標的 B 用 entryB / exitB; 條件各自用自己的 K 線與指標計算.
+ * A 沒有買進條件時, A 只當訊號來源 (搭配 bUsesA), 買進持有的比較對象改用 B.
  */
 export interface PairSettings {
   symbolA: string;
@@ -56,7 +57,8 @@ export interface Strategy {
   stopLossPct: number | null; // 停損 %, null = 不使用
   takeProfitPct: number | null; // 停利 %
   initialCapital: number;
-  sizing: { mode: 'percent' | 'shares' | 'amount'; value: number };
+  /** vol = 依波動率: 部位 = min(100%, value% ÷ 該標的近 20 根年化波動率), 進場時決定, 持有期間不調整 */
+  sizing: { mode: 'percent' | 'shares' | 'amount' | 'vol'; value: number };
   feePct: number; // 手續費 % (買賣各收一次)
   minFee: number; // 每筆最低手續費
   taxPct: number; // 交易稅 % (僅賣出時收)

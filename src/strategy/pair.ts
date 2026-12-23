@@ -1,6 +1,6 @@
 import type { Candle } from '../api';
 import type { Series } from '../indicators';
-import { clipToEndDate, computeStats, evalGroup, sharesForBudget, type BacktestResult, type EquityPoint, type Trade } from './engine';
+import { clipToEndDate, computeStats, evalGroup, sharesFor, type BacktestResult, type EquityPoint, type Trade } from './engine';
 import type { Strategy } from './types';
 
 /**
@@ -66,16 +66,13 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const trades: Trade[] = [];
   const equity: EquityPoint[] = [];
   let barsInMarket = 0;
-  const bhBase = n > startK ? bar('A', startK).close : 0;
+  // A 沒有買進條件 = 只當訊號來源, 買進持有改以實際交易的 B 計算
+  const bhLeg: Leg = s.entry.conditions.length ? 'A' : 'B';
+  const bhBase = n > startK ? bar(bhLeg, startK).close : 0;
 
-  const sizeFor = (price: number) => {
-    if (s.sizing.mode === 'shares') return Math.max(0, Math.floor(s.sizing.value));
-    const budget = s.sizing.mode === 'amount' ? s.sizing.value : (cash * Math.min(s.sizing.value, 100)) / 100;
-    return sharesForBudget(budget, price, fee, s.minFee);
-  };
-
-  const open = (leg: Leg, k: number, price: number) => {
-    const shares = sizeFor(price);
+  /** sigK = 訊號成立的時間點 */
+  const open = (leg: Leg, k: number, price: number, sigK: number) => {
+    const shares = sharesFor(s, cash, price, legs[leg].candles, at(leg, sigK));
     if (shares <= 0) {
       if (!warnings.includes('資金不足以買進 1 股, 部分訊號被略過')) warnings.push('資金不足以買進 1 股, 部分訊號被略過');
       return;
@@ -117,7 +114,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   for (let k = startK; k < n; k++) {
     // 1) 上一根收盤的訊號在本根開盤成交: 先賣後買 (反手時用賣出所得買進)
     if (pending.exit && pos) close(k, bar((pos as Pos).leg, k).open, 'signal');
-    if (pending.enter && !pos) open(pending.enter, k, bar(pending.enter, k).open);
+    if (pending.enter && !pos) open(pending.enter, k, bar(pending.enter, k).open, k - 1);
     pending = { exit: false, enter: null };
 
     // 2) 持有中的那檔: 盤中停損 / 停利 (同一根都觸及時保守假設先停損)
@@ -157,7 +154,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
     }
     if (s.fillAt === 'close') {
       if (doExit && pos) close(k, bar((pos as Pos).leg, k).close, 'signal');
-      if (enter && !pos) open(enter, k, bar(enter, k).close);
+      if (enter && !pos) open(enter, k, bar(enter, k).close, k);
     } else if (k + 1 < n) {
       pending = { exit: doExit, enter };
     }
@@ -168,7 +165,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
     equity.push({
       time: bar('A', k).time,
       equity: cash + unreal,
-      buyHold: bhBase ? (s.initialCapital * bar('A', k).close) / bhBase : s.initialCapital,
+      buyHold: bhBase ? (s.initialCapital * bar(bhLeg, k).close) / bhBase : s.initialCapital,
     });
   }
   if (pos) close(n - 1, bar((pos as Pos).leg, n - 1).close, 'open');

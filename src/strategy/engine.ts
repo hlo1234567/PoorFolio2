@@ -141,6 +141,29 @@ export function sharesForBudget(budget: number, price: number, feeRate: number, 
   return shares;
 }
 
+export const VOL_LOOKBACK = 20;
+// ponytail: 盤中根數以美股每日 6.5 小時計; 台股盤中會高估波動率 (部位偏小), 需要時再依市場區分
+const BARS_PER_YEAR: Record<Strategy['timeframe'], number> = { '1M': 12, '1W': 52, '1D': 252, '60m': 252 * 7, '5m': 252 * 78 };
+
+/** 依波動率決定的資金比例 (0~1); 只用到第 i 根 (訊號那根) 為止的收盤價. 資料不足回傳 null */
+export function volWeight(c: Candle[], i: number, targetPct: number, tf: Strategy['timeframe'] = '1D'): number | null {
+  if (i < VOL_LOOKBACK) return null;
+  const r: number[] = [];
+  for (let k = i - VOL_LOOKBACK + 1; k <= i; k++) r.push(Math.log(c[k].close / c[k - 1].close));
+  const mean = r.reduce((a, b) => a + b, 0) / r.length;
+  const vol = Math.sqrt(r.reduce((a, b) => a + (b - mean) ** 2, 0) / r.length) * Math.sqrt(BARS_PER_YEAR[tf]);
+  if (!isFinite(vol)) return null;
+  return vol > 0 ? Math.min(1, targetPct / 100 / vol) : 1;
+}
+
+/** 依策略的「每次下單」設定算股數; sigIdx = 訊號成立的那根 K 棒 */
+export function sharesFor(s: Strategy, cash: number, price: number, c: Candle[], sigIdx: number): number {
+  const { mode, value } = s.sizing;
+  if (mode === 'shares') return Math.max(0, Math.floor(value));
+  const pct = mode === 'vol' ? (volWeight(c, sigIdx, value, s.timeframe) ?? 0) : Math.min(value, 100) / 100;
+  return sharesForBudget(mode === 'amount' ? value : cash * pct, price, s.feePct / 100, s.minFee);
+}
+
 interface Position {
   entryIdx: number;
   entryPrice: number;
@@ -219,14 +242,8 @@ export function runBacktest(strategy: Strategy, allCandles: Candle[]): BacktestR
   let barsInMarket = 0;
   const bhBase = candles[startIdx]?.close;
 
-  const sizeFor = (price: number) => {
-    if (s.sizing.mode === 'shares') return Math.max(0, Math.floor(s.sizing.value));
-    const budget = s.sizing.mode === 'amount' ? s.sizing.value : (cash * Math.min(s.sizing.value, 100)) / 100;
-    return sharesForBudget(budget, price, fee, s.minFee);
-  };
-
-  const open = (i: number, price: number) => {
-    const shares = sizeFor(price);
+  const open = (i: number, price: number, sigIdx: number) => {
+    const shares = sharesFor(s, cash, price, candles, sigIdx);
     if (shares <= 0) {
       if (!warnings.includes('資金不足以買進 1 股, 部分訊號被略過')) warnings.push('資金不足以買進 1 股, 部分訊號被略過');
       return;
@@ -272,7 +289,7 @@ export function runBacktest(strategy: Strategy, allCandles: Candle[]): BacktestR
 
     // 1) 上一根收盤產生的訊號, 在本根開盤成交
     if (pendingExit && pos) close(i, bar.open, 'signal');
-    if (pendingEntry && !pos) open(i, bar.open);
+    if (pendingEntry && !pos) open(i, bar.open, i - 1);
     pendingExit = pendingEntry = false;
 
     // 2) 盤中停損 / 停利 (同一根同時觸及時保守假設先停損)
@@ -305,7 +322,7 @@ export function runBacktest(strategy: Strategy, allCandles: Candle[]): BacktestR
       else if (i + 1 < n) pendingExit = true;
     }
     if (!pos && entrySig[i] && !(exitSig[i] && s.exit.conditions.length > 0) && entryAllowed(i)) {
-      if (s.fillAt === 'close') open(i, bar.close);
+      if (s.fillAt === 'close') open(i, bar.close, i);
       else if (i + 1 < n) pendingEntry = true;
     }
 

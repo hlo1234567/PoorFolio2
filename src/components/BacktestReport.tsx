@@ -117,7 +117,7 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
   );
 }
 
-const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', open: '持有中' };
+const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中' };
 
 export function TradeList({ result, palette, intraday, timezone, timeMode = 'exchange', onSelect }: { result: BacktestResult; palette: Palette; intraday: boolean; timezone?: string; timeMode?: TimeMode; onSelect(time: number, symbol?: string): void }) {
   const showSymbol = result.trades.some((t) => t.symbol);

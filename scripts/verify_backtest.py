@@ -11,6 +11,7 @@
 """
 import json
 import math
+import statistics
 import sys
 
 DAY = 86400
@@ -79,6 +80,9 @@ def indicator(c, defId, params, output):
         return sma([x['close'] for x in c], params['length'])
     if defId == 'ema':
         return ema([x['close'] for x in c], params['length'])
+    if defId == 'closeRange':
+        v, n, f = [x['close'] for x in c], params['length'], min if output == 'low' else max
+        return [f(v[i - n + 1: i + 1]) if i >= n - 1 else None for i in range(len(v))]
     if defId == 'macd':
         return macd(c, params)[output]
     if defId == 'dmi':
@@ -140,11 +144,17 @@ class Book:
     def fee(self, amount):
         return 0 if amount == 0 else max(amount * self.s['feePct'] / 100, self.s['minFee'])
 
-    def size(self, price):
+    def size(self, price, closes):
         s, unit = self.s, price * (1 + self.s['feePct'] / 100)
         mode, val = s['sizing']['mode'], s['sizing']['value']
         if mode == 'shares':
             return int(val)
+        if mode == 'vol':  # closes = 到訊號那根為止的收盤價 (此腳本只用日線情境驗證)
+            if len(closes) < 21:
+                return 0
+            r = [math.log(b / a) for a, b in zip(closes[-21:], closes[-20:])]
+            vol = statistics.pstdev(r) * math.sqrt(252)
+            val = min(100, val / vol) if vol else 100
         budget = val if mode == 'amount' else self.cash * min(val, 100) / 100
         # 買得起的最多股數: 股價 x 股數 + 手續費 (含最低手續費) <= 預算
         n = math.floor(budget / unit) if budget > 0 else 0
@@ -152,8 +162,8 @@ class Book:
             n -= 1
         return n
 
-    def buy(self, sym, t, price):
-        sh = self.size(price)
+    def buy(self, sym, t, price, closes):
+        sh = self.size(price, closes)
         if sh <= 0:
             return
         f = self.fee(price * sh)
@@ -208,7 +218,7 @@ def run_single(s, c):
         if pend == 'exit' and b.pos:
             b.sell(t, bar['open'], 'signal')
         if pend == 'entry' and not b.pos:
-            b.buy(sym, t, bar['open'])
+            b.buy(sym, t, bar['open'], [x['close'] for x in c[max(0, i - 21):i]])
         pend = None
         if b.pos:
             b.stops(bar, t)
@@ -219,7 +229,7 @@ def run_single(s, c):
                 pend = 'exit'
         if not b.pos and entry[i] and not (exit_[i] and s['exit']['conditions']):
             if s['fillAt'] == 'close':
-                b.buy(sym, t, bar['close'])
+                b.buy(sym, t, bar['close'], [x['close'] for x in c[max(0, i - 20):i + 1]])
             elif i + 1 < n:
                 pend = 'entry'
         eq.append(b.equity({sym: bar['close']}))
@@ -231,14 +241,17 @@ def run_single(s, c):
 
 def run_pair(s, ca, cb):
     pair = s['pair']
+    src = ca if pair.get('bUsesA') else cb  # B 的條件用哪一檔的 K 線計算
     legs = {'A': (pair['symbolA'], ca, rule(ca, s['entry']), rule(ca, s['exit'])),
-            'B': (pair['symbolB'], cb, rule(cb, pair['entryB']), rule(cb, pair['exitB']))}
+            'B': (pair['symbolB'], cb, rule(src, pair['entryB']), rule(src, pair['exitB']))}
     ib = {x['time']: i for i, x in enumerate(cb)}
     steps = [(i, ib[x['time']]) for i, x in enumerate(ca) if x['time'] in ib]
     idx = lambda leg, k: steps[k][0] if leg == 'A' else steps[k][1]
     bar = lambda leg, k: legs[leg][1][idx(leg, k)]
-    sig = lambda leg, kind, k: legs[leg][2 if kind == 'entry' else 3][idx(leg, k)]
-    fresh = lambda leg, k: sig(leg, 'entry', k) and not (idx(leg, k) > 0 and legs[leg][2][idx(leg, k) - 1])
+    sidx = lambda leg, k: steps[k][0] if pair.get('bUsesA') else idx(leg, k)
+    sig = lambda leg, kind, k: legs[leg][2 if kind == 'entry' else 3][sidx(leg, k)]
+    fresh = lambda leg, k: sig(leg, 'entry', k) and not (sidx(leg, k) > 0 and legs[leg][2][sidx(leg, k) - 1])
+    upto = lambda leg, k: [x['close'] for x in legs[leg][1][max(0, idx(leg, k) - 20):idx(leg, k) + 1]]
     other = {'A': 'B', 'B': 'A'}
     b, eq, pend = Book(s), [], (False, None)
     leg_of = {legs['A'][0]: 'A', legs['B'][0]: 'B'}
@@ -249,7 +262,7 @@ def run_pair(s, ca, cb):
         if pend[0] and b.pos:
             b.sell(t, bar(leg_of[b.pos['sym']], k)['open'], 'signal')
         if pend[1] and not b.pos:
-            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'])
+            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'], upto(pend[1], k - 1))
         pend = (False, None)
         if b.pos:
             b.stops(bar(leg_of[b.pos['sym']], k), t)
@@ -268,14 +281,15 @@ def run_pair(s, ca, cb):
             if do_exit and b.pos:
                 b.sell(t, bar(leg_of[b.pos['sym']], k)['close'], 'signal')
             if enter and not b.pos:
-                b.buy(legs[enter][0], t, bar(enter, k)['close'])
+                b.buy(legs[enter][0], t, bar(enter, k)['close'], upto(enter, k))
         elif k + 1 < n:
             pend = (do_exit, enter)
         eq.append(b.equity({legs['A'][0]: bar('A', k)['close'], legs['B'][0]: bar('B', k)['close']}))
     if b.pos:
         b.sell(bar('A', n - 1)['time'], bar(leg_of[b.pos['sym']], n - 1)['close'], 'open')
-    a0 = bar('A', st)['close']
-    bh = [s['initialCapital'] * bar('A', k)['close'] / a0 for k in range(st, n)]
+    held = 'A' if s['entry']['conditions'] else 'B'  # A 只當訊號時, 買進持有看 B
+    a0 = bar(held, st)['close']
+    bh = [s['initialCapital'] * bar(held, k)['close'] / a0 for k in range(st, n)]
     return b, eq, bh, bar('A', st)['time'], bar('A', n - 1)['time']
 
 
