@@ -9,6 +9,7 @@ import {
   createChart,
   createSeriesMarkers,
   type IChartApi,
+  type MouseEventParams,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
@@ -20,6 +21,7 @@ import type { CandleResponse } from '../api';
 import { INDICATOR_MAP, instanceLabel, type IndicatorInstance, type Series } from '../indicators';
 import { displayParts, type TimeMode } from '../time';
 import type { Trade } from '../strategy/engine';
+import { fmtSigned, fmtTime, REASON } from './BacktestReport';
 
 export interface Palette {
   up: string;
@@ -34,6 +36,8 @@ interface Props {
   onRemove(uid: string): void;
   onToggle(uid: string): void;
   trades?: Trade[] | null; // 回測交易, 顯示為買賣標記
+  onTradeHover?(no: number | null): void; // 滑鼠移到買賣標記上
+  onTradeClick?(no: number): void;
   focus?: { time: number; nonce: number } | null; // 捲動到指定時間
   timeMode?: TimeMode; // 盤中 K 棒時間顯示: 交易所時間或本機時區 (只影響顯示)
 }
@@ -63,9 +67,17 @@ export function fmtVolume(v: number | null | undefined) {
 const fmtDate = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
 const pct = (v: number) => (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
 
+interface MarkerSpot {
+  no: number;
+  exit: boolean;
+  time: UTCTimestamp;
+  above: boolean; // 畫在 K 棒上方
+  price: number; // 緊貼的價位 (上方 = 最高價, 下方 = 最低價)
+}
+
 const TF_LABEL: Record<string, string> = { '1M': '月', '1W': '週', '1D': '日', '60m': '60分', '5m': '5分' };
 
-export default function Chart({ data, indicators, palette, onEdit, onRemove, onToggle, trades, focus, timeMode = 'exchange' }: Props) {
+export default function Chart({ data, indicators, palette, onEdit, onRemove, onToggle, trades, onTradeHover, onTradeClick, focus, timeMode = 'exchange' }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -73,6 +85,10 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
   const indSeriesRef = useRef<ISeriesApi<SeriesType>[]>([]);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [tip, setTip] = useState<{ no: number; exit: boolean; x: number; y: number } | null>(null);
+  const spotsRef = useRef<MarkerSpot[]>([]);
+  const callbacks = useRef({ onTradeHover, onTradeClick });
+  callbacks.current = { onTradeHover, onTradeClick };
   const [paneTops, setPaneTops] = useState<number[]>([0]);
 
   const candles = data?.candles ?? [];
@@ -131,9 +147,37 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     candleRef.current = chart.addSeries(CandlestickSeries, { priceLineVisible: true });
     markersRef.current = createSeriesMarkers(candleRef.current, []);
 
+    // 找出滑鼠指到的買賣標記. 不用圖表內建的偵測: 標記和均線重疊時, 內建只會回報均線
+    const findSpot = (param: MouseEventParams<Time>) => {
+      const series = candleRef.current;
+      if (!param.point || param.paneIndex !== 0 || !series) return null;
+      const { x, y } = param.point;
+      const size = Math.min(Math.max(chart.timeScale().options().barSpacing, 12), 30);
+      let best: MarkerSpot | null = null;
+      let bestDx = 20; // 標記文字大約的半寬
+      for (const s of spotsRef.current) {
+        const sx = chart.timeScale().timeToCoordinate(s.time);
+        if (sx == null || Math.abs(sx - x) >= bestDx) continue;
+        const sy = series.priceToCoordinate(s.price);
+        if (sy == null) continue;
+        const away = s.above ? sy - y : y - sy; // 離 K 棒多遠
+        if (away < 0 || away > size + 28) continue; // 箭頭 + 一行文字
+        best = s;
+        bestDx = Math.abs(sx - x);
+      }
+      return best;
+    };
+
     chart.subscribeCrosshairMove((param) => {
       setHoverIdx(param.logical == null || param.point == null ? null : Math.round(param.logical));
+      const hit = findSpot(param);
+      setTip(hit && param.point ? { no: hit.no, exit: hit.exit, x: param.point.x, y: param.point.y } : null);
+      el.style.cursor = hit ? 'pointer' : '';
       measurePanes();
+    });
+    chart.subscribeClick((param) => {
+      const hit = findSpot(param);
+      if (hit) callbacks.current.onTradeClick?.(hit.no);
     });
     const ro = new ResizeObserver(() => requestAnimationFrame(measurePanes));
     ro.observe(el);
@@ -212,17 +256,28 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     });
   }, [data?.tf, data?.timezone, timeMode]);
 
+  const hoverNo = tip?.no ?? null;
+  useEffect(() => { callbacks.current.onTradeHover?.(hoverNo); }, [hoverNo]);
+
   // 回測買賣標記
   useEffect(() => {
+    setTip(null); // 換策略或股票後, 舊的筆數不再適用
     const m = markersRef.current;
     if (!m) return;
+    spotsRef.current = [];
     if (!trades?.length || !candles.length) { m.setMarkers([]); return; }
     const list: SeriesMarker<Time>[] = [];
-    const have = new Set(candles.map((c) => c.time));
+    const spots: MarkerSpot[] = [];
+    const have = new Map(candles.map((c) => [c.time, c]));
+    const spot = (no: number, exit: boolean, time: number, above: boolean) => {
+      const c = have.get(time)!;
+      spots.push({ no, exit, time: time as UTCTimestamp, above, price: above ? c.high : c.low });
+    };
     const t = (time: number) => time as UTCTimestamp;
     for (const tr of trades) {
       if (!have.has(tr.entryTime)) continue;
       const long = tr.side === 'long';
+      spot(tr.no, false, tr.entryTime, !long);
       list.push({
         time: t(tr.entryTime),
         position: long ? 'belowBar' : 'aboveBar',
@@ -231,6 +286,7 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
         text: long ? '買' : '空',
       });
       if (tr.exitTime != null && have.has(tr.exitTime)) {
+        spot(tr.no, true, tr.exitTime, long);
         const tag = tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : long ? '賣' : '補';
         list.push({
           time: t(tr.exitTime),
@@ -243,6 +299,7 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     }
     list.sort((a, b) => (a.time as number) - (b.time as number));
     m.setMarkers(list);
+    spotsRef.current = spots;
   }, [trades, candles, palette]);
 
   // 捲動到指定交易
@@ -393,9 +450,33 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     );
   };
 
+  const tipTrade = tip ? trades?.find((t) => t.no === tip.no) : null;
+  const renderTip = () => {
+    if (!tip || !tipTrade) return null;
+    const t = tipTrade;
+    const intraday = data?.tf === '60m' || data?.tf === '5m';
+    const time = (x: number) => fmtTime(x, intraday, data?.timezone, timeMode);
+    const long = t.side === 'long';
+    const box = containerRef.current;
+    const left = !!box && tip.x > box.clientWidth - 300;
+    const above = !!box && tip.y > box.clientHeight - 150;
+    return (
+      <div className="trade-tip" style={{ left: tip.x, top: tip.y, transform: `translate(${left ? 'calc(-100% - 14px)' : '14px'}, ${above ? 'calc(-100% - 14px)' : '14px'})` }}>
+        <div className="trade-tip-title">第 {t.no} 筆 · {tip.exit ? (long ? '賣出' : '回補') : long ? '買進' : '放空'}</div>
+        <div className={tip.exit ? 'muted' : ''}>進場　{time(t.entryTime)}　{fmtPrice(t.entryPrice)}</div>
+        <div className={tip.exit ? '' : 'muted'}>
+          {t.exitTime == null ? `持有中　現價 ${fmtPrice(t.exitPrice)}` : `出場　${time(t.exitTime)}　${fmtPrice(t.exitPrice)}　(${REASON[t.exitReason]})`}
+        </div>
+        <div>損益　<b style={{ color: t.pnl >= 0 ? palette.up : palette.down }}>{fmtSigned(t.pnl)} ({t.pnlPct >= 0 ? '+' : ''}{t.pnlPct.toFixed(2)}%)</b></div>
+        <div className="muted trade-tip-hint">點一下看交易明細</div>
+      </div>
+    );
+  };
+
   return (
     <div className="chart-wrap">
       <div ref={containerRef} className="chart" />
+      {renderTip()}
       {data && (
         <div className="legend" style={{ top: paneTops[0] + 6 }}>
           <div className="legend-row main">

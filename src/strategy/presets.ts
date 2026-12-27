@@ -453,6 +453,20 @@ export function qqqDipSoxlStrategy(): Strategy {
 }
 const QQQ_DIP_NAME = 'QQQ 急跌買 SOXL (依波動率)';
 
+/** 買: MACD 柱狀體 > 0 (綠); 賣: 柱狀體 < 0 (紅) 且 DI+ ≤ DI-. 柱狀體轉紅但 DI+ 仍在 DI- 之上則續抱. SOXL 2018-01-01 起, 訊號當根收盤價, 美股零成本, 資金 10,000 */
+export function macdGreenDmiHoldStrategy(): Strategy {
+  const hist = () => ind('macd', {}, 'hist');
+  return {
+    ...dmiMacdStrategy(),
+    id: uid(),
+    name: MACD_DMI_HOLD_NAME,
+    startDate: '2018-01-01',
+    entry: { logic: 'and', conditions: [cond(hist(), 'gt', value(0))] },
+    exit: { logic: 'and', conditions: [cond(hist(), 'lt', value(0)), cond(ind('dmi', {}, 'plus'), 'lte', ind('dmi', {}, 'minus'))] },
+  };
+}
+const MACD_DMI_HOLD_NAME = 'MACD 綠買 / 紅賣 (DI+ 在上不賣)';
+
 // 要補給已有存檔使用者的策略. 較舊的旗標曾在策略未加入時就被寫入 (StrictMode / 熱更新), 改用 v2 鍵重新補一次
 const SEEDS: [string, string, () => Strategy][] = [
   ['macdHist', MACD_HIST_NAME, macdHistStrategy],
@@ -475,6 +489,7 @@ const SEEDS: [string, string, () => Strategy][] = [
   ['soxsSma60', SOXS_SMA60_NAME, soxsSma60Strategy],
   ['soxsMacd60', SOXS_MACD60_NAME, soxsMacd60Strategy],
   ['qqqDipSoxl', QQQ_DIP_NAME, qqqDipSoxlStrategy],
+  ['macdDmiHold', MACD_DMI_HOLD_NAME, macdGreenDmiHoldStrategy],
 ];
 const seedFlag = (key: string) => `pf.seeded.v2.${key}`;
 const pendingSeeds = () => {

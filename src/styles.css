@@ -95,6 +95,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chart-wrap { position: absolute; inset: 0; }
 .chart { position: absolute; inset: 0; }
 
+.trade-tip { position: absolute; z-index: 20; pointer-events: none; padding: 8px 12px; background: var(--panel); border: 1px solid #434651; border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); font-size: 12px; line-height: 1.6; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trade-tip-title { font-size: 14px; font-weight: 700; }
+.trade-tip-hint { font-size: 11px; }
+
 .legend {
   position: absolute;
   left: 10px;
@@ -285,6 +289,7 @@ select.op { color: #ffb74d; font-weight: 600; }
 .trade-table th:nth-child(-n + 3), .trade-table td:nth-child(-n + 3) { text-align: left; }
 .trade-table tbody tr { cursor: pointer; }
 .trade-table tbody tr:hover { background: var(--hover); }
+.trade-table tbody tr.marked td { background: rgba(41, 98, 255, 0.28); }
 .trade-table tr.open-trade td { font-style: italic; }
 .qs-gap { display: inline-block; width: 14px; }
 
@@ -300,3 +305,13 @@ select.op { color: #ffb74d; font-weight: 600; }
 .pair-leg { display: flex; flex-direction: column; gap: 10px; border-left: 3px solid var(--accent); padding-left: 10px; }
 .pair-leg-head { display: flex; align-items: center; gap: 10px; }
 .symbol-input { width: 120px; text-transform: uppercase; font-weight: 600; }
+
+/* 儲存 / 匯出匯入 */
+.save-btn.dirty { background: var(--accent); color: #fff; font-weight: 600; }
+.save-btn.dirty:hover { background: #1e53e5; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.notice { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 6px 14px; max-height: 120px; overflow: auto; flex-shrink: 0; background: rgba(41, 98, 255, 0.14); border-bottom: 1px solid var(--border); font-size: 12px; }
+.export-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 4px; cursor: pointer; }
+.export-item:hover { background: var(--hover); }
+.export-all { margin-top: 8px; border-bottom: 1px solid var(--border); }
+.drop-overlay { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(19, 23, 34, 0.85); border: 3px dashed var(--accent); font-size: 20px; pointer-events: none; }

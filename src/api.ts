@@ -45,3 +45,6 @@ export const searchSymbols = (q: string, signal?: AbortSignal) =>
 
 export const fetchCandles = (symbol: string, tf: Timeframe, adjust: boolean, ext: boolean, signal?: AbortSignal) =>
   get<CandleResponse>(`/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${tf}&adjust=${adjust ? 1 : 0}&ext=${ext ? 1 : 0}`, signal);
+
+/** strategies 資料夾裡的策略檔 (內容尚未檢查) */
+export const fetchSharedStrategies = (signal?: AbortSignal) => get<{ file: string; text?: string; error?: string }[]>('/api/shared-strategies', signal);

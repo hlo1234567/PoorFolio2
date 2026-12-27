@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { INDICATORS, INDICATOR_MAP, type IndicatorInstance } from '../indicators';
 
-function Modal({ title, onClose, children, footer }: { title: string; onClose(): void; children: React.ReactNode; footer?: React.ReactNode }) {
+export function Modal({ title, onClose, children, footer }: { title: string; onClose(): void; children: React.ReactNode; footer?: React.ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);

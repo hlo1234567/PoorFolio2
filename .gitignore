@@ -3,3 +3,4 @@ dist
 .verify
 .env
 .claude/settings.local.json
+release

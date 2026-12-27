@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { fetchCandles, type CandleResponse, type Timeframe } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fetchCandles, fetchSharedStrategies, type CandleResponse, type Timeframe } from './api';
 import Chart, { type Palette } from './components/Chart';
 import SearchBox from './components/SearchBox';
 import { IndicatorPicker, IndicatorSettings } from './components/IndicatorDialogs';
+import ExportDialog from './components/ExportDialog';
 import StrategyPanel from './components/StrategyPanel';
 import { createInstance, type IndicatorInstance } from './indicators';
 import { runBacktest, type BacktestResult, type Trade } from './strategy/engine';
+import { EMPTY_VIEW, applyView, editInView, removeFromView, strategyIndicators, toggleInView, type StrategyView } from './strategy/chartIndicators';
 import { runPairBacktest } from './strategy/pair';
 import { localZoneName, type TimeMode } from './time';
 import { cleanupStrategies, markSeeded, missingBuiltins, newStrategy, newestSeedId, presetStrategies, seedStrategies, uid } from './strategy/presets';
-import type { Operand, Strategy } from './strategy/types';
+import { contentKey, exportFileName, exportStrategies, mergeStrategies, parseStrategyFile, sameStrategy } from './strategy/share';
+import type { Strategy } from './strategy/types';
 
 const TIMEFRAMES: { tf: Timeframe; label: string }[] = [
   { tf: '1M', label: '月' },
@@ -70,7 +73,30 @@ export default function App() {
   const [panelHeight, setPanelHeight] = useState<number>(() => load('pf.panelHeight', 320));
   // symbol: 雙標的策略點選另一檔的交易時, 等圖表換到那一檔後才捲動
   const [focus, setFocus] = useState<{ time: number; nonce: number; symbol?: string } | null>(null);
-  const active = strategies.find((x) => x.id === activeId) ?? strategies[0] ?? null;
+  // 編輯中的內容先放在 drafts (畫面與回測都用它), 按「儲存」才寫回 strategies; 切換策略時各自保留
+  const [drafts, setDrafts] = useState<Record<string, Strategy>>({});
+  const saved = strategies.find((x) => x.id === activeId) ?? strategies[0] ?? null;
+  const active = saved && (drafts[saved.id] ?? saved);
+  const dirtyIds = useMemo(() => new Set(strategies.filter((x) => drafts[x.id] && !sameStrategy(drafts[x.id], x)).map((x) => x.id)), [strategies, drafts]);
+  // 圖表指標: 預設跟著目前策略走; 關掉後回到使用者自己的清單 (indicators), 兩者互不影響
+  const [followStrategy, setFollowStrategy] = useState<boolean>(() => load('pf.followStrategy', true));
+  const [views, setViews] = useState<Record<string, StrategyView>>(() => load('pf.strategyViews', {}));
+  useEffect(() => save('pf.followStrategy', followStrategy), [followStrategy]);
+  useEffect(() => save('pf.strategyViews', views), [views]);
+  const following = followStrategy && !!active;
+  const viewId = active?.id ?? '';
+  const view = views[viewId] ?? EMPTY_VIEW;
+  const usedIndicators = active ? strategyIndicators(active) : [];
+  const usedKey = usedIndicators.map((x) => x.uid).join('|');
+  const chartIndicators = useMemo(
+    () => (following ? applyView(usedIndicators, view) : indicators),
+    [following, usedKey, view, indicators] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const updateView = (fn: (v: StrategyView) => StrategyView) => setViews((all) => ({ ...all, [viewId]: fn(all[viewId] ?? EMPTY_VIEW) }));
+
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState<string[] | null>(null);
+  const [dropping, setDropping] = useState(false);
 
   useEffect(() => save('pf.strategies', strategies), [strategies]);
   // 同時開好幾個分頁時, 每個分頁記憶體裡各有一份策略清單, 存檔時會互相覆蓋 (舊分頁把別的分頁新增的策略蓋掉).
@@ -81,6 +107,7 @@ export default function App() {
       try {
         if (e.key === 'pf.strategies') setStrategies(JSON.parse(e.newValue));
         else if (e.key === 'pf.indicators') setIndicators(JSON.parse(e.newValue));
+        else if (e.key === 'pf.strategyViews') setViews(JSON.parse(e.newValue));
       } catch {
         /* ignore */
       }
@@ -141,9 +168,137 @@ export default function App() {
     const sym = data?.symbol?.toUpperCase();
     return trades.filter((t) => t.symbol?.toUpperCase() === sym);
   }, [backtest.result, active?.pair, data?.symbol]);
+  // 圖上標記 <-> 交易明細: 指到時標出那一列, 點一下打開明細. 回測結果一變, 點選就失效
+  const [hoverTrade, setHoverTrade] = useState<number | null>(null);
+  const [pick, setPick] = useState<{ no: number; nonce: number; result: unknown } | null>(null);
+  const pickTrade = pick && pick.result === backtest.result ? pick : null;
   const chartFocus = focus && (!focus.symbol || focus.symbol.toUpperCase() === data?.symbol?.toUpperCase()) ? focus : null;
 
-  const updateStrategy = useCallback((st: Strategy) => setStrategies((list) => list.map((x) => (x.id === st.id ? st : x))), []);
+  const updateStrategy = useCallback((st: Strategy) => setDrafts((d) => ({ ...d, [st.id]: st })), []);
+  const dropDraft = (id: string) => setDrafts(({ [id]: _, ...rest }) => rest);
+  const saveStrategy = () => {
+    if (!active) return;
+    setStrategies((list) => list.map((x) => (x.id === active.id ? active : x)));
+    dropDraft(active.id);
+  };
+  const discardChanges = () => {
+    if (saved && confirm(`要放棄「${saved.name}」還沒儲存的修改，回到上次儲存的內容嗎？`)) dropDraft(saved.id);
+  };
+  /** 修改存成新策略, 原本的策略維持上次儲存的內容 */
+  const saveAsNew = () => {
+    if (!active || !saved) return;
+    const name = prompt('新策略的名稱', active.name === saved.name ? `${saved.name} (修改版)` : active.name)?.trim();
+    if (!name) return;
+    const st: Strategy = { ...structuredClone(active), id: uid(), name };
+    setStrategies((list) => [...list, st]);
+    dropDraft(saved.id);
+    setActiveId(st.id);
+  };
+  const hasUnsaved = dirtyIds.size > 0;
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsaved]);
+
+  // ---------- 匯出 / 匯入 ----------
+  const strategiesRef = useRef(strategies);
+  strategiesRef.current = strategies;
+  const importStrategies = useCallback((incoming: Strategy[]) => {
+    const r = mergeStrategies(strategiesRef.current, incoming);
+    if (r.added.length) {
+      strategiesRef.current = r.list;
+      setStrategies(r.list);
+      setActiveId(r.added[0].id);
+    }
+    return r;
+  }, []);
+  const importFiles = useCallback(
+    async (files: File[]) => {
+      const incoming: Strategy[] = [];
+      const errors: string[] = [];
+      for (const f of files) {
+        try {
+          const r = parseStrategyFile(await f.text());
+          incoming.push(...r.strategies);
+          errors.push(...r.errors.map((e) => `無法匯入 ${f.name}: ${e}`));
+        } catch (e) {
+          errors.push(`無法匯入 ${f.name}: ${(e as Error).message}`);
+        }
+      }
+      const { added, skipped } = importStrategies(incoming);
+      setNotice([
+        ...(added.length ? [`已匯入 ${added.length} 個策略: ${added.map((x) => x.name).join('、')}`] : []),
+        ...(skipped.length ? [`略過 ${skipped.length} 個 (清單裡已有相同內容): ${skipped.join('、')}`] : []),
+        ...errors,
+      ]);
+    },
+    [importStrategies]
+  );
+  // 開啟時讀 strategies 資料夾裡的策略檔. 每份內容只加入一次, 之後刪掉或修改都不會再被加回來
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetchSharedStrategies(ctrl.signal)
+      .then((files) => {
+        if (ctrl.signal.aborted) return;
+        const seen = new Set(load<string[]>('pf.sharedSeen', []));
+        const fresh: Strategy[] = [];
+        const errors: string[] = [];
+        for (const f of files) {
+          try {
+            if (f.error) throw new Error(f.error);
+            const r = parseStrategyFile(f.text ?? '');
+            fresh.push(...r.strategies.filter((x) => !seen.has(x.name + contentKey(x))));
+            errors.push(...r.errors.map((e) => `strategies 資料夾的 ${f.file}: ${e}`));
+          } catch (e) {
+            errors.push(`strategies 資料夾的 ${f.file}: ${(e as Error).message}`);
+          }
+        }
+        const { added } = importStrategies(fresh);
+        if (fresh.length) save('pf.sharedSeen', [...seen, ...fresh.map((x) => x.name + contentKey(x))]);
+        const lines = [...(added.length ? [`已從 strategies 資料夾加入 ${added.length} 個策略: ${added.map((x) => x.name).join('、')}`] : []), ...errors];
+        if (lines.length) setNotice(lines);
+      })
+      .catch(() => {
+        /* 讀不到資料夾不影響使用 */
+      });
+    return () => ctrl.abort();
+  }, [importStrategies]);
+  // 把策略檔拖進視窗任何位置
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(true);
+    };
+    const leave = (e: DragEvent) => !e.relatedTarget && setDropping(false);
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      importFiles([...e.dataTransfer!.files]);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, [importFiles]);
+  const downloadStrategies = (list: Strategy[]) => {
+    const url = URL.createObjectURL(new Blob([exportStrategies(list)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = exportFileName(list);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setExporting(false);
+  };
+
   const addStrategy = () => {
     const st = newStrategy();
     setStrategies((list) => [...list, st]);
@@ -159,6 +314,7 @@ export default function App() {
     if (!active || !confirm(`確定刪除策略「${active.name}」？`)) return;
     const rest = strategies.filter((x) => x.id !== active.id);
     setStrategies(rest);
+    dropDraft(active.id);
     setActiveId(rest[0]?.id ?? null);
   };
   const restoreBuiltins = () => {
@@ -169,21 +325,21 @@ export default function App() {
     setActiveId(missing[0].id);
   };
   const cleanupList = () => {
-    const { keep, removed } = cleanupStrategies(strategies);
+    // 有未儲存修改的策略不整理, 免得剛加了條件但還沒儲存的策略被當成空的刪掉
+    const { keep: kept, removed } = cleanupStrategies(strategies.filter((x) => !dirtyIds.has(x.id)));
+    const keep = strategies.filter((x) => dirtyIds.has(x.id) || kept.includes(x));
     if (!removed.length) return alert('清單裡沒有空策略或重複的策略');
     if (!confirm(`要刪除以下 ${removed.length} 個策略嗎？\n\n${removed.map((x) => `• ${x.name} (${x.reason})`).join('\n')}`)) return;
     setStrategies(keep);
     if (!keep.some((x) => x.id === activeId)) setActiveId(keep[0]?.id ?? null);
   };
   const addStrategyIndicatorsToChart = () => {
-    if (!active) return;
-    const ops: Operand[] = [...active.entry.conditions, ...active.exit.conditions].flatMap((c) => [c.left, c.right]);
+    if (following) return updateView(() => EMPTY_VIEW);
     setIndicators((list) => {
       const next = [...list];
-      for (const o of ops) {
-        if (o.kind !== 'indicator') continue;
-        const exists = next.some((x) => x.defId === o.defId && JSON.stringify(x.params) === JSON.stringify(o.params));
-        if (!exists) next.push(createInstance(o.defId, next, o.params));
+      for (const x of usedIndicators) {
+        const exists = next.some((y) => y.defId === x.defId && Object.keys(x.params).every((k) => y.params[k] === x.params[k]));
+        if (!exists) next.push(createInstance(x.defId, next, x.params));
       }
       return next;
     });
@@ -217,13 +373,19 @@ export default function App() {
     return () => ctrl.abort();
   }, [symbol, tf, adjusted, extended && intradayTf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const addIndicator = useCallback((defId: string) => setIndicators((list) => [...list, createInstance(defId, list)]), []);
-  const removeIndicator = useCallback((uid: string) => setIndicators((list) => list.filter((x) => x.uid !== uid)), []);
-  const toggleIndicator = useCallback(
-    (uid: string) => setIndicators((list) => list.map((x) => (x.uid === uid ? { ...x, hidden: !x.hidden } : x))),
-    []
-  );
-  const editingInst = indicators.find((x) => x.uid === editing);
+  const addIndicator = (defId: string) => {
+    if (following) updateView((v) => ({ ...v, extra: [...v.extra, createInstance(defId, chartIndicators)] }));
+    else setIndicators((list) => [...list, createInstance(defId, list)]);
+  };
+  const removeIndicator = (uid: string) => {
+    if (following) updateView((v) => removeFromView(v, uid));
+    else setIndicators((list) => list.filter((x) => x.uid !== uid));
+  };
+  const toggleIndicator = (uid: string) => {
+    if (following) updateView((v) => toggleInView(v, uid, !chartIndicators.find((x) => x.uid === uid)?.hidden));
+    else setIndicators((list) => list.map((x) => (x.uid === uid ? { ...x, hidden: !x.hidden } : x)));
+  };
+  const editingInst = chartIndicators.find((x) => x.uid === editing);
 
   return (
     <div className="app">
@@ -277,13 +439,15 @@ export default function App() {
         <div className="chart-area">
         <Chart
           data={data}
-          indicators={indicators}
+          indicators={chartIndicators}
           palette={PALETTES[paletteKey]}
           onEdit={setEditing}
           onRemove={removeIndicator}
           onToggle={toggleIndicator}
           trades={showMarkers ? chartTrades : null}
           focus={chartFocus}
+          onTradeHover={setHoverTrade}
+          onTradeClick={(no) => setPick({ no, nonce: Date.now(), result: backtest.result })}
           timeMode={timeMode}
         />
         {loading && <div className="overlay-msg">載入中…</div>}
@@ -303,14 +467,27 @@ export default function App() {
           onHeight={setPanelHeight}
           onSelect={setActiveId}
           onChange={updateStrategy}
+          draft={active}
+          dirtyIds={dirtyIds}
+          onSave={saveStrategy}
+          onSaveAs={saveAsNew}
+          onDiscard={discardChanges}
+          onExport={() => setExporting(true)}
+          onImport={importFiles}
+          notice={notice}
+          onNoticeClose={() => setNotice(null)}
           onNew={addStrategy}
           onDuplicate={duplicateStrategy}
           onDelete={deleteStrategy}
           onRestore={restoreBuiltins}
           onCleanup={cleanupList}
           onEnabled={setShowMarkers}
+          followStrategy={followStrategy}
+          onFollowStrategy={setFollowStrategy}
           onAddToChart={addStrategyIndicatorsToChart}
           chartSymbol={data?.symbol ?? symbol}
+          hoverTrade={hoverTrade}
+          pickTrade={pickTrade}
           onJump={(time, sym) => {
             setShowMarkers(true);
             if (sym && sym.toUpperCase() !== data?.symbol?.toUpperCase()) setSymbol(sym);
@@ -319,13 +496,18 @@ export default function App() {
         />
       </main>
 
-      {pickerOpen && <IndicatorPicker current={indicators} onAdd={addIndicator} onClose={() => setPickerOpen(false)} />}
+      {dropping && <div className="drop-overlay">放開滑鼠即可匯入策略檔</div>}
+      {exporting && (
+        <ExportDialog strategies={strategies} activeId={active?.id ?? null} dirtyIds={dirtyIds} onExport={downloadStrategies} onClose={() => setExporting(false)} />
+      )}
+      {pickerOpen && <IndicatorPicker current={chartIndicators} onAdd={addIndicator} onClose={() => setPickerOpen(false)} />}
       {editingInst && (
         <IndicatorSettings
           inst={editingInst}
           onClose={() => setEditing(null)}
           onSave={(inst) => {
-            setIndicators((list) => list.map((x) => (x.uid === inst.uid ? inst : x)));
+            if (following) updateView((v) => editInView(v, editingInst, inst));
+            else setIndicators((list) => list.map((x) => (x.uid === inst.uid ? inst : x)));
             setEditing(null);
           }}
         />

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { BacktestResult } from '../strategy/engine';
 import type { Strategy } from '../strategy/types';
 import type { TimeMode } from '../time';
@@ -22,6 +22,15 @@ interface Props {
   onHeight(h: number): void;
   onSelect(id: string): void;
   onChange(s: Strategy): void;
+  draft: Strategy | null; // 目前策略 (含還沒儲存的修改)
+  dirtyIds: Set<string>;
+  onSave(): void;
+  onSaveAs(): void;
+  onDiscard(): void;
+  onExport(): void;
+  onImport(files: File[]): void;
+  notice: string[] | null;
+  onNoticeClose(): void;
   onNew(): void;
   onDuplicate(): void;
   onDelete(): void;
@@ -29,15 +38,28 @@ interface Props {
   onCleanup(): void;
   onEnabled(v: boolean): void;
   onAddToChart(): void;
+  followStrategy: boolean; // 圖表只顯示目前策略用到的指標
+  onFollowStrategy(v: boolean): void;
   onJump(time: number, symbol?: string): void;
   chartSymbol: string;
+  hoverTrade: number | null; // 圖上滑鼠指到的那筆交易
+  pickTrade: { no: number; nonce: number } | null; // 圖上點選的那筆交易
 }
 
 export default function StrategyPanel(p: Props) {
   const [tab, setTab] = useState<Tab>('edit');
   const [collapsed, setCollapsed] = useState(false);
-  const active = p.strategies.find((s) => s.id === p.activeId) ?? null;
+  const active = p.draft;
+  const dirty = !!active && p.dirtyIds.has(active.id);
+  const fileRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<{ y: number; h: number } | null>(null);
+
+  const pickNonce = p.pickTrade?.nonce;
+  useEffect(() => {
+    if (pickNonce == null) return;
+    setTab('trades');
+    setCollapsed(false);
+  }, [pickNonce]);
 
   const startDrag = (e: React.MouseEvent) => {
     dragRef.current = { y: e.clientY, h: p.height };
@@ -64,15 +86,41 @@ export default function StrategyPanel(p: Props) {
         <span className="panel-title">策略回測</span>
         <select className="strategy-select" value={p.activeId ?? ''} onChange={(e) => p.onSelect(e.target.value)}>
           {p.strategies.map((x) => (
-            <option key={x.id} value={x.id}>{x.name || '(未命名)'}</option>
+            <option key={x.id} value={x.id}>{p.dirtyIds.has(x.id) ? '● ' : ''}{x.name || '(未命名)'}</option>
           ))}
         </select>
+        <button className={`tool-btn save-btn ${dirty ? 'dirty' : ''}`} title={dirty ? '把修改存進這個策略' : '沒有需要儲存的修改'} onClick={p.onSave} disabled={!dirty}>儲存</button>
+        <button className="tool-btn" title="把修改存成另一個新策略，原本的策略不變" onClick={p.onSaveAs} disabled={!dirty}>另存新策略</button>
+        <button className="tool-btn" title="放棄修改，回到上次儲存的內容" onClick={p.onDiscard} disabled={!dirty}>放棄修改</button>
+        <div className="divider" />
         <button className="tool-btn" title="新增空白策略" onClick={p.onNew}>＋ 新增</button>
         <button className="tool-btn" title="複製目前策略" onClick={p.onDuplicate} disabled={!active}>複製</button>
         <button className="tool-btn" title="刪除目前策略" onClick={p.onDelete} disabled={!active}>刪除</button>
         <button className="tool-btn" title="把刪掉的內建策略加回來" onClick={p.onRestore}>還原內建策略</button>
         <button className="tool-btn" title="刪除沒有條件的空策略和重複的策略" onClick={p.onCleanup}>整理清單</button>
-        <button className="tool-btn" title="把策略用到的指標加到 K 線圖" onClick={p.onAddToChart} disabled={!active}>指標加到圖表</button>
+        <button className="tool-btn" title="把策略存成檔案，給別台電腦使用" onClick={p.onExport} disabled={!p.strategies.length}>匯出</button>
+        <button className="tool-btn" title="讀取別人匯出的策略檔 (也可以直接把檔案拖進畫面)" onClick={() => fileRef.current?.click()}>匯入</button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            e.target.value = ''; // 清掉才能再選同一個檔案
+            if (files.length) p.onImport(files);
+          }}
+        />
+        <label className="toggle" title="K 線圖只顯示目前策略用到的指標，換策略會自動跟著換；取消勾選就回到你自己選的指標">
+          <input type="checkbox" checked={p.followStrategy} onChange={(e) => p.onFollowStrategy(e.target.checked)} />
+          只顯示策略指標
+        </label>
+        {p.followStrategy ? (
+          <button className="tool-btn" title="還原成這個策略用到的指標，清掉你在圖上另外增減的" onClick={p.onAddToChart} disabled={!active}>重設指標</button>
+        ) : (
+          <button className="tool-btn" title="把策略用到的指標加到 K 線圖" onClick={p.onAddToChart} disabled={!active}>指標加到圖表</button>
+        )}
         <label className="toggle" title="在 K 線圖上顯示買賣點">
           <input type="checkbox" checked={p.enabled} onChange={(e) => p.onEnabled(e.target.checked)} />
           圖上標記
@@ -96,13 +144,19 @@ export default function StrategyPanel(p: Props) {
         <button className="icon-btn" title={collapsed ? '展開' : '收合'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '▴' : '▾'}</button>
       </div>
 
+      {p.notice && (
+        <div className="notice">
+          <div>{p.notice.map((x, i) => <div key={i}>{x}</div>)}</div>
+          <button className="icon-btn" title="關閉" onClick={p.onNoticeClose}>✕</button>
+        </div>
+      )}
       {!collapsed && (
         <div className="panel-body">
           {!active && <div className="muted empty-rule">按「＋ 新增」建立第一個策略</div>}
           {active && tab === 'edit' && <StrategyEditor strategy={active} onChange={p.onChange} chartSymbol={p.chartSymbol} />}
           {active && tab !== 'edit' && p.error && <div className="warn">⚠ {p.error}</div>}
           {active && tab === 'summary' && p.result && <Summary result={p.result} palette={p.palette} />}
-          {active && tab === 'trades' && p.result && <TradeList result={p.result} palette={p.palette} intraday={p.intraday} timezone={p.timezone} timeMode={p.timeMode} onSelect={p.onJump} />}
+          {active && tab === 'trades' && p.result && <TradeList result={p.result} palette={p.palette} intraday={p.intraday} timezone={p.timezone} timeMode={p.timeMode} hoverNo={p.hoverTrade} pick={p.pickTrade} onSelect={p.onJump} />}
         </div>
       )}
     </div>

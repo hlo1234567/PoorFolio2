@@ -9,6 +9,7 @@
     "dev:web": "vite",
     "build": "tsc -p . && vite build",
     "test": "vitest run",
+    "package:win": "node scripts/package-win.mjs",
     "test:live": "vitest run --config vitest.live.config.ts",
     "verify:backtest": "esbuild scripts/backtest-export.ts --bundle --platform=node --format=esm --outfile=.verify/export.mjs --log-level=warning && node .verify/export.mjs .verify/poorfolio.json && python -X utf8 scripts/verify_backtest.py .verify/poorfolio.json"
   },

@@ -117,16 +117,23 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
   );
 }
 
-const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中' };
+export const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中' };
 
-export function TradeList({ result, palette, intraday, timezone, timeMode = 'exchange', onSelect }: { result: BacktestResult; palette: Palette; intraday: boolean; timezone?: string; timeMode?: TimeMode; onSelect(time: number, symbol?: string): void }) {
+export function TradeList({ result, palette, intraday, timezone, timeMode = 'exchange', hoverNo = null, pick = null, onSelect }: { result: BacktestResult; palette: Palette; intraday: boolean; timezone?: string; timeMode?: TimeMode; hoverNo?: number | null; pick?: { no: number; nonce: number } | null; onSelect(time: number, symbol?: string): void }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const markNo = hoverNo ?? pick?.no ?? null; // 圖上指到的優先, 其次是點過的
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const row = markNo == null ? null : wrap?.querySelector<HTMLElement>(`tr[data-no="${markNo}"]`);
+    if (wrap && row) wrap.scrollTop = row.offsetTop - (wrap.clientHeight - row.offsetHeight) / 2;
+  }, [markNo, pick?.nonce]);
   const showSymbol = result.trades.some((t) => t.symbol);
   const color = (v: number) => (v > 0 ? palette.up : v < 0 ? palette.down : undefined);
   let cum = 0;
   const rows = result.trades.map((t) => ({ t, cum: (cum += t.pnl) }));
   if (rows.length === 0) return <div className="muted empty-rule">此區間沒有任何交易</div>;
   return (
-    <div className="trade-table-wrap">
+    <div className="trade-table-wrap" ref={wrapRef}>
       <table className="trade-table">
         <thead>
           <tr>
@@ -136,7 +143,7 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
         </thead>
         <tbody>
           {rows.slice().reverse().map(({ t, cum }) => (
-            <tr key={t.no} onClick={() => onSelect(t.entryTime, t.symbol)} className={t.exitReason === 'open' ? 'open-trade' : ''}>
+            <tr key={t.no} data-no={t.no} onClick={() => onSelect(t.entryTime, t.symbol)} className={`${t.exitReason === 'open' ? 'open-trade' : ''} ${t.no === markNo ? 'marked' : ''}`}>
               <td>{t.no}</td>
               {showSymbol && <td>{t.symbol}</td>}
               <td>{t.side === 'long' ? '多' : '空'}</td>

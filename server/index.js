@@ -1,4 +1,9 @@
 import express from 'express';
+import { exec } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildDaily, buildIntraday, isTaiwan, parseChart } from './data.js';
 
 const app = express();
@@ -114,4 +119,64 @@ app.get('/api/candles', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => console.log(`API listening on http://localhost:${PORT}`));
+app.get('/api/ping', (_req, res) => res.json({ app: 'poorfolio' }));
+
+// 共用策略: 把別人匯出的策略檔 (.json) 放進 strategies 資料夾, 開啟網頁時會自動加入清單
+// 開發時在專案根目錄, 打包版在「開啟 PoorFolio.bat」旁邊
+const SHARED = process.env.PF_STRATEGIES || join(dirname(fileURLToPath(import.meta.url)), '..', 'strategies');
+try {
+  mkdirSync(SHARED, { recursive: true });
+} catch {
+  /* 資料夾唯讀: 仍可用畫面上的匯入 */
+}
+app.get('/api/shared-strategies', async (_req, res) => {
+  const names = (await readdir(SHARED).catch(() => [])).filter((f) => f.toLowerCase().endsWith('.json')).sort();
+  const files = await Promise.all(
+    names.map(async (file) => {
+      try {
+        const path = join(SHARED, file);
+        if ((await stat(path)).size > 5_000_000) return { file, error: '檔案太大' };
+        return { file, text: await readFile(path, 'utf8') };
+      } catch {
+        return { file, error: '檔案讀取失敗' };
+      }
+    }),
+  );
+  res.set('Cache-Control', 'no-store').json(files);
+});
+
+// 打包版: 同一個伺服器也提供網頁 (web 資料夾 = vite build 的輸出)
+const WEB = process.env.PF_WEB || join(dirname(fileURLToPath(import.meta.url)), 'web');
+if (existsSync(join(WEB, 'index.html'))) {
+  app.use(express.static(WEB));
+  app.get('*', (_req, res) => res.sendFile(join(WEB, 'index.html')));
+}
+
+const OPEN = process.argv.includes('--open');
+if (OPEN) process.title = 'PoorFolio - 使用中請不要關閉這個視窗';
+const URL_ = `http://localhost:${PORT}`;
+const openBrowser = () => exec(process.platform === 'win32' ? `start "" "${URL_}"` : `open "${URL_}"`);
+
+const server = app.listen(PORT, () => {
+  console.log(`API listening on ${URL_}`);
+  if (OPEN) {
+    console.log('\n  PoorFolio 已啟動，瀏覽器會自動打開。');
+    console.log(`  如果沒有自動打開，請在瀏覽器網址列輸入: ${URL_}`);
+    console.log('\n  使用期間請不要關閉這個視窗；用完後直接關掉這個視窗即可。\n');
+    openBrowser();
+  }
+});
+server.on('error', async (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  // 已經在執行 (例如又點了一次): 直接打開瀏覽器
+  const running = await fetch(`${URL_}/api/ping`).then((r) => r.json()).catch(() => null);
+  if (running?.app === 'poorfolio') {
+    console.log('PoorFolio 已經在執行中，直接打開瀏覽器。');
+    if (OPEN) openBrowser();
+    setTimeout(() => process.exit(0), 1500);
+  } else {
+    console.error(`連接埠 ${PORT} 被其他程式占用，PoorFolio 無法啟動。`);
+    if (OPEN) setTimeout(() => process.exit(1), 15000);
+    else process.exit(1);
+  }
+});
