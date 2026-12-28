@@ -350,6 +350,13 @@ describe('補新策略給已有存檔的使用者', () => {
     expect(seedStrategies(saved)).toHaveLength(31);
     vi.unstubAllGlobals();
   });
+  it('內建策略都用下一根開盤成交; 指定美股標的的不收手續費', () => {
+    const all = missingBuiltins([]);
+    expect(all.filter((s) => s.fillAt !== 'nextOpen').map((s) => s.name)).toEqual([]);
+    const us = all.filter((s) => /SOXL|SOXS|BITX|QQQ|DMI \+ MACD|DI\+/.test(s.name));
+    expect(us.length).toBeGreaterThan(15);
+    expect(us.filter((s) => s.feePct || s.minFee || s.taxPct || s.dayTradeTaxPct).map((s) => s.name)).toEqual([]);
+  });
   it('還原內建策略: 只加回清單沒有的, 不受已補過的旗標影響', () => {
     const all = missingBuiltins([]);
     expect(new Set(all.map((x) => x.name)).size).toBe(all.length);

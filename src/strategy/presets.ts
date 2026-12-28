@@ -232,7 +232,7 @@ export function ema10KdStrategy(): Strategy {
 }
 const EMA10_KD_NAME = 'EMA10 + Stoch (thinkorswim)';
 
-/** SOXL EMA20 / EMA60 交叉, 2025-01-01 起 (訊號當根收盤價, 美股零成本, 資金 10,000) */
+/** SOXL EMA20 / EMA60 交叉, 2025-01-01 起 (下一根開盤成交, 美股零成本, 資金 10,000) */
 export function soxlEma2060Strategy(): Strategy {
   const e20 = () => ind('ema', { length: 20 });
   const e60 = () => ind('ema', { length: 60 });
@@ -245,7 +245,7 @@ export function soxlEma2060Strategy(): Strategy {
     minFee: 0,
     taxPct: 0,
     dayTradeTaxPct: 0,
-    fillAt: 'close',
+    fillAt: 'nextOpen',
     startDate: '2025-01-01',
     entry: { logic: 'and', conditions: [cond(e20(), 'crossAbove', e60())] },
     exit: { logic: 'and', conditions: [cond(e20(), 'crossBelow', e60())] },
@@ -317,7 +317,7 @@ export function ema2MacdStrategy(): Strategy {
 }
 const EMA2_MACD_NAME = 'EMA2 + MACD DIF / DEA';
 
-/** 買: DI+ ≥ DI- 且 DIF ≥ DEA; 賣: DI- ≥ DI+ 且 DEA ≥ DIF. SOXL 2025-01-01 起, 訊號當根收盤價, 美股零成本, 資金 10,000 */
+/** 買: DI+ ≥ DI- 且 DIF ≥ DEA; 賣: DI- ≥ DI+ 且 DEA ≥ DIF. SOXL 2025-01-01 起, 下一根開盤成交, 美股零成本, 資金 10,000 */
 export function dmiMacdStrategy(): Strategy {
   const plus = () => ind('dmi', {}, 'plus');
   const minus = () => ind('dmi', {}, 'minus');
@@ -332,7 +332,7 @@ export function dmiMacdStrategy(): Strategy {
     minFee: 0,
     taxPct: 0,
     dayTradeTaxPct: 0,
-    fillAt: 'close',
+    fillAt: 'nextOpen',
     startDate: '2025-01-01',
     entry: { logic: 'and', conditions: [cond(plus(), 'gte', minus()), cond(dif(), 'gte', dea())] },
     exit: { logic: 'and', conditions: [cond(minus(), 'gte', plus()), cond(dea(), 'gte', dif())] },
@@ -340,7 +340,7 @@ export function dmiMacdStrategy(): Strategy {
 }
 const DMI_MACD_NAME = 'DMI + MACD DIF / DEA (2025 起)';
 
-/** 買: DIF ≥ 0 且 DI+ ≥ DI-; 賣: DIF ≤ 0 且 DI- ≥ DI+. SOXL 2025-01-01 起, 訊號當根收盤價, 美股零成本, 資金 10,000 */
+/** 買: DIF ≥ 0 且 DI+ ≥ DI-; 賣: DIF ≤ 0 且 DI- ≥ DI+. SOXL 2025-01-01 起, 下一根開盤成交, 美股零成本, 資金 10,000 */
 export function dmiMacdZeroStrategy(): Strategy {
   const plus = () => ind('dmi', {}, 'plus');
   const minus = () => ind('dmi', {}, 'minus');
@@ -425,7 +425,7 @@ const SOXS_MACD60_NAME = '60分 SOXS MACD (0 軸上不賣, 2026/7 起)';
 
 /**
  * QQQ 收盤創 10 日新低 → 隔天開盤買 SOXL; QQQ 收盤站上 5 日均線 → 隔天開盤賣. QQQ 只當訊號, 不交易.
- * 部位 = min(100%, 80% ÷ SOXL 近 20 日年化波動率), 進場時決定. feePct 0.05% 當作滑價.
+ * 部位 = min(100%, 80% ÷ SOXL 近 20 日年化波動率), 進場時決定. 美股零成本 (沒有算滑價).
  * 注意: 這是從上萬種規則中事後挑出的候選, 2010~2019 落後買進持有; 先用模擬單追蹤, 不要再調參數.
  */
 export function qqqDipSoxlStrategy(): Strategy {
@@ -435,7 +435,7 @@ export function qqqDipSoxlStrategy(): Strategy {
     name: QQQ_DIP_NAME,
     initialCapital: 1000,
     sizing: { mode: 'vol', value: 80 },
-    feePct: 0.05,
+    feePct: 0,
     minFee: 0,
     taxPct: 0,
     dayTradeTaxPct: 0,
@@ -453,7 +453,7 @@ export function qqqDipSoxlStrategy(): Strategy {
 }
 const QQQ_DIP_NAME = 'QQQ 急跌買 SOXL (依波動率)';
 
-/** 買: MACD 柱狀體 > 0 (綠); 賣: 柱狀體 < 0 (紅) 且 DI+ ≤ DI-. 柱狀體轉紅但 DI+ 仍在 DI- 之上則續抱. SOXL 2018-01-01 起, 訊號當根收盤價, 美股零成本, 資金 10,000 */
+/** 買: MACD 柱狀體 > 0 (綠); 賣: 柱狀體 < 0 (紅) 且 DI+ ≤ DI-. 柱狀體轉紅但 DI+ 仍在 DI- 之上則續抱. SOXL 2018-01-01 起, 下一根開盤成交, 美股零成本, 資金 10,000 */
 export function macdGreenDmiHoldStrategy(): Strategy {
   const hist = () => ind('macd', {}, 'hist');
   return {

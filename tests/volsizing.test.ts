@@ -42,7 +42,7 @@ it('QQQ 急跌買 SOXL: 只交易 SOXL, 隔天開盤成交, 買進持有以 SOXL
   const Q = flat([...zigzag(25), 90, 90, 110, 110]);
   const S = flat([...Array(26).fill(10), 11, 12, 13]).map((x, i) => (i === 5 ? { ...x, close: 10.1 } : x));
   // sizing 固定 100% 以便手算 (zigzag 的 100 也算「平」新低, 所以限定起始日)
-  const s = { ...qqqDipSoxlStrategy(), feePct: 0, startDate: '1970-01-26', sizing: { mode: 'percent' as const, value: 100 } };
+  const s = { ...qqqDipSoxlStrategy(), startDate: '1970-01-26', sizing: { mode: 'percent' as const, value: 100 } };
   const r = runPairBacktest(s, Q, S);
   expect(r.trades.map((t) => [t.symbol, t.entryPrice, t.exitPrice, t.shares])).toEqual([['SOXL', 11, 13, 90]]);
   expect(r.stats.buyHoldPct).toBeCloseTo(30, 10); // SOXL 10 → 13, 不是 QQQ
