@@ -278,6 +278,9 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     const chart = chartRef.current;
     const series = candleRef.current;
     if (!chart || !series) return;
+    // 先移除上一檔的指標: 它們的日期還留在時間軸上時, 買賣標記會算錯位置而跑到畫面外 (指標隨後會重建)
+    for (const s of indSeriesRef.current) chart.removeSeries(s);
+    indSeriesRef.current = [];
     series.setData(candles.map((c) => ({ time: c.time as UTCTimestamp, open: c.open, high: c.high, low: c.low, close: c.close })));
     sessionRef.current?.setData(
       candles.map((c) =>
