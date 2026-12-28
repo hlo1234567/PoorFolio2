@@ -467,6 +467,55 @@ export function macdGreenDmiHoldStrategy(): Strategy {
 }
 const MACD_DMI_HOLD_NAME = 'MACD 綠買 / 紅賣 (DI+ 在上不賣)';
 
+/*
+ * 以下三個量縮策略是用 2018 年至今的 SOXL 日線, 從約 1,400 萬種組合中事後挑出的.
+ * 價格與訊號隨機錯開後做同樣的搜尋, 也能找到同等級的報酬, 所以回測金額不能當成預期; 先用模擬單追蹤.
+ */
+const volumeBelow = (ma: number) => cond(price('volume'), 'lt', ind('vol', { ma }, 'ma'));
+const willrAbove = (length: number, level: number) => cond(ind('willr', { length }), 'gt', value(level));
+const usDaily2018 = () => ({ ...base(), id: uid(), initialCapital: 1000, feePct: 0, minFee: 0, taxPct: 0, dayTradeTaxPct: 0, startDate: '2018-01-01' });
+
+/** 買: Stoch(5,3,3) %K < %D 且量 < 5 日均量; 賣: %R(2) > -50 或 ADX(14) < 20 */
+export function soxlStochLowVolStrategy(): Strategy {
+  const st = (key: string) => ind('stoch', { length: 5 }, key);
+  return {
+    ...usDaily2018(),
+    name: STOCH_LOWVOL_NAME,
+    entry: { logic: 'and', conditions: [cond(st('k'), 'lt', st('d')), volumeBelow(5)] },
+    exit: { logic: 'or', conditions: [willrAbove(2, -50), cond(ind('dmi', {}, 'adx'), 'lt', value(20))] },
+  };
+}
+const STOCH_LOWVOL_NAME = 'SOXL KD 弱 + 量縮';
+
+/** 買: 量同時 < 5 日與 20 日均量; 賣: %R(5) > -20 */
+export function soxlLowVolStrategy(): Strategy {
+  return {
+    ...usDaily2018(),
+    name: LOWVOL_NAME,
+    entry: { logic: 'and', conditions: [volumeBelow(5), volumeBelow(20)] },
+    exit: { logic: 'and', conditions: [willrAbove(5, -20)] },
+  };
+}
+const LOWVOL_NAME = 'SOXL 雙量縮';
+
+/** 買 SOXL: QQQ 收盤創 3 日新低且 QQQ 量 < 5 日均量; 賣: QQQ %R(2) > -10. QQQ 只當訊號, 不交易 */
+export function qqqLow3LowVolStrategy(): Strategy {
+  return {
+    ...usDaily2018(),
+    name: QQQ_LOW3_NAME,
+    entry: { logic: 'and', conditions: [] },
+    exit: { logic: 'and', conditions: [] },
+    pair: {
+      symbolA: 'QQQ',
+      symbolB: 'SOXL',
+      bUsesA: true,
+      entryB: { logic: 'and', conditions: [cond(price('close'), 'lte', ind('closeRange', { length: 3 }, 'low')), volumeBelow(5)] },
+      exitB: { logic: 'and', conditions: [willrAbove(2, -10)] },
+    },
+  };
+}
+const QQQ_LOW3_NAME = 'QQQ 三日新低 + 量縮買 SOXL';
+
 // 要補給已有存檔使用者的策略. 較舊的旗標曾在策略未加入時就被寫入 (StrictMode / 熱更新), 改用 v2 鍵重新補一次
 const SEEDS: [string, string, () => Strategy][] = [
   ['macdHist', MACD_HIST_NAME, macdHistStrategy],
@@ -490,6 +539,9 @@ const SEEDS: [string, string, () => Strategy][] = [
   ['soxsMacd60', SOXS_MACD60_NAME, soxsMacd60Strategy],
   ['qqqDipSoxl', QQQ_DIP_NAME, qqqDipSoxlStrategy],
   ['macdDmiHold', MACD_DMI_HOLD_NAME, macdGreenDmiHoldStrategy],
+  ['soxlStochLowVol', STOCH_LOWVOL_NAME, soxlStochLowVolStrategy],
+  ['soxlLowVol', LOWVOL_NAME, soxlLowVolStrategy],
+  ['qqqLow3LowVol', QQQ_LOW3_NAME, qqqLow3LowVolStrategy],
 ];
 const seedFlag = (key: string) => `pf.seeded.v2.${key}`;
 const pendingSeeds = () => {

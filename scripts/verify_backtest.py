@@ -72,7 +72,24 @@ def dmi(c, p):
     S, P, M = ema(tr, n, 1 / n, False), ema(pdm, n, 1 / n, False), ema(mdm, n, 1 / n, False)
     plus = [None if x is None or not s else 100 * x / s for x, s in zip(P, S)]
     minus = [None if x is None or not s else 100 * x / s for x, s in zip(M, S)]
-    return {'plus': plus, 'minus': minus}
+    dx = [None if a is None or b is None else 0 if a + b == 0 else 100 * abs(a - b) / (a + b) for a, b in zip(plus, minus)]
+    return {'plus': plus, 'minus': minus, 'adx': ema(dx, p['adx'], 1 / p['adx'], False)}
+
+
+def range_pos(c, n, flat):
+    """收盤在近 n 根高低區間的位置 (0~100); 高低相同時用 flat"""
+    out = [None] * len(c)
+    for i in range(n - 1, len(c)):
+        w = c[i - n + 1: i + 1]
+        h, l = max(x['high'] for x in w), min(x['low'] for x in w)
+        out[i] = flat if h == l else (c[i]['close'] - l) / (h - l) * 100
+    return out
+
+
+def stoch(c, p):
+    avg = ema if p['avg'] >= 1 else sma
+    k = avg(range_pos(c, p['length'], 50), p['smoothK'])
+    return {'k': k, 'd': avg(k, p['smoothD'])}
 
 
 def indicator(c, defId, params, output):
@@ -87,6 +104,12 @@ def indicator(c, defId, params, output):
         return macd(c, params)[output]
     if defId == 'dmi':
         return dmi(c, params)[output]
+    if defId == 'stoch':
+        return stoch(c, params)[output]
+    if defId == 'willr':  # 威廉指標 = 區間位置 - 100
+        return [None if x is None else x - 100 for x in range_pos(c, params['length'], 50)]
+    if defId == 'vol' and output == 'ma':
+        return sma([x['volume'] for x in c], params['ma'])
     raise ValueError('未支援的指標 ' + defId)
 
 
