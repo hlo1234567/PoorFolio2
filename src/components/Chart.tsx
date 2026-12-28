@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import {
   CandlestickSeries,
   ColorType,
@@ -28,7 +28,14 @@ export interface Palette {
   down: string;
 }
 
+/** 並排的圖表彼此同步: 滑鼠所在的那張圖通知其他張 */
+export interface ChartPeer {
+  range(from: number, to: number, time: number, index: number): void; // time / index: 對齊用的那根 K 棒
+  hover(time: number | null): void;
+}
+
 interface Props {
+  peers?: MutableRefObject<Set<ChartPeer>>; // 同一組的圖表共用
   data: CandleResponse | null;
   indicators: IndicatorInstance[];
   palette: Palette;
@@ -77,7 +84,7 @@ interface MarkerSpot {
 
 const TF_LABEL: Record<string, string> = { '1M': '月', '1W': '週', '1D': '日', '60m': '60分', '5m': '5分' };
 
-export default function Chart({ data, indicators, palette, onEdit, onRemove, onToggle, trades, onTradeHover, onTradeClick, focus, timeMode = 'exchange' }: Props) {
+export default function Chart({ data, indicators, palette, onEdit, onRemove, onToggle, trades, onTradeHover, onTradeClick, focus, timeMode = 'exchange', peers }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -92,6 +99,9 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
   const [paneTops, setPaneTops] = useState<number[]>([0]);
 
   const candles = data?.candles ?? [];
+  const candlesRef = useRef(candles);
+  candlesRef.current = candles;
+  const selfRef = useRef<ChartPeer | null>(null);
 
   // 指標計算結果: uid -> { outputKey -> 數列 }
   const computed = useMemo(() => {
@@ -168,7 +178,53 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
       return best;
     };
 
+    // 兩檔的歷史長度不同, 所以用日期對齊, 不能直接用第幾根
+    let pointerIn = false;
+    let hoverTime: number | null = null; // 由別張圖帶過來的十字線日期
+    const self: ChartPeer = {
+      range(from, to, time, index) {
+        const list = candlesRef.current;
+        if (!list.length) return;
+        const i = list.findIndex((c) => c.time >= time);
+        const shift = (i < 0 ? list.length - 1 : i) - index;
+        chart.timeScale().setVisibleLogicalRange({ from: from + shift, to: to + shift });
+      },
+      hover(time) {
+        hoverTime = time;
+        const i = time == null ? -1 : candlesRef.current.findIndex((c) => c.time === time);
+        setHoverIdx(i < 0 ? null : i);
+        if (i < 0) chart.clearCrosshairPosition();
+        else chart.setCrosshairPosition(candlesRef.current[i].close, time as UTCTimestamp, candleRef.current!);
+      },
+    };
+    selfRef.current = self;
+    peers?.current.add(self);
+    const tellPeers = (fn: (p: ChartPeer) => void) => pointerIn && peers?.current.forEach((p) => p !== self && fn(p));
+    const onEnter = () => {
+      pointerIn = true;
+      hoverTime = null;
+    };
+    const onLeave = () => {
+      tellPeers((p) => p.hover(null));
+      pointerIn = false;
+    };
+    el.addEventListener('pointerenter', onEnter);
+    el.addEventListener('pointerleave', onLeave);
+    const pushRange = () => {
+      const r = chart.timeScale().getVisibleLogicalRange();
+      const list = candlesRef.current;
+      if (!r || !list.length) return;
+      const index = Math.min(Math.max(Math.floor(r.to), 0), list.length - 1);
+      peers?.current.forEach((p) => p !== self && p.range(r.from, r.to, list[index].time, index));
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (pointerIn) pushRange();
+      else if (hoverTime != null) self.hover(hoverTime); // 捲動後十字線要跟著同一天移動
+    });
+
     chart.subscribeCrosshairMove((param) => {
+      const time = param.point == null ? null : ((param.time as number | undefined) ?? null);
+      tellPeers((p) => p.hover(time));
       setHoverIdx(param.logical == null || param.point == null ? null : Math.round(param.logical));
       const hit = findSpot(param);
       setTip(hit && param.point ? { no: hit.no, exit: hit.exit, x: param.point.x, y: param.point.y } : null);
@@ -179,7 +235,12 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
       const hit = findSpot(param);
       if (hit) callbacks.current.onTradeClick?.(hit.no);
     });
-    const ro = new ResizeObserver(() => requestAnimationFrame(measurePanes));
+    const ro = new ResizeObserver(() =>
+      requestAnimationFrame(() => {
+        measurePanes();
+        if (peers?.current.values().next().value === self) pushRange(); // 並排圖出現或改變大小後, 以主圖的範圍為準
+      })
+    );
     ro.observe(el);
     // 使用者拖曳分隔線調整副圖高度後重新量測
     const onUp = () => requestAnimationFrame(measurePanes);
@@ -187,6 +248,9 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
 
     return () => {
       ro.disconnect();
+      peers?.current.delete(self);
+      el.removeEventListener('pointerenter', onEnter);
+      el.removeEventListener('pointerleave', onLeave);
       el.removeEventListener('mouseup', onUp);
       chart.remove();
       chartRef.current = null;
@@ -225,7 +289,10 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     series.applyOptions({ priceFormat: { type: 'price', precision, minMove: 1 / 10 ** precision } });
     if (candles.length) {
       const n = candles.length;
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 150), to: n + 5 });
+      const from = Math.max(0, n - 150);
+      chart.timeScale().setVisibleLogicalRange({ from, to: n + 5 });
+      // 只有主圖換股票時, 並排圖也回到同一段日期
+      if (peers?.current.values().next().value === selfRef.current) peers?.current.forEach((p) => p !== selfRef.current && p.range(from, n + 5, candles[n - 1].time, n - 1));
     }
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -91,7 +91,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- chart ---------- */
 .app-main { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.chart-area { position: relative; flex: 1; min-height: 120px; }
+.chart-area { display: flex; gap: 4px; flex: 1; min-height: 120px; }
+.chart-cell { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 .chart-wrap { position: absolute; inset: 0; }
 .chart { position: absolute; inset: 0; }
 

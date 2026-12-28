@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchCandles, fetchSharedStrategies, type CandleResponse, type Timeframe } from './api';
-import Chart, { type Palette } from './components/Chart';
+import Chart, { type ChartPeer, type Palette } from './components/Chart';
 import SearchBox from './components/SearchBox';
 import { IndicatorPicker, IndicatorSettings } from './components/IndicatorDialogs';
 import ExportDialog from './components/ExportDialog';
@@ -168,6 +168,16 @@ export default function App() {
     const sym = data?.symbol?.toUpperCase();
     return trades.filter((t) => t.symbol?.toUpperCase() === sym);
   }, [backtest.result, active?.pair, data?.symbol]);
+  // 雙標的策略: 旁邊並排另一檔的 K 線 (例如用 QQQ 判斷、買賣 SOXL), 指標與主圖相同
+  const chartPeers = useRef(new Set<ChartPeer>());
+  const companion = useMemo(() => {
+    if (!active?.pair || pairData?.key !== pairKey || !pairData?.a || !pairData.b) return null;
+    const { symbolA, symbolB } = active.pair;
+    const main = data?.symbol?.toUpperCase();
+    const [other, sym] = main === symbolA.toUpperCase() ? [pairData.b, symbolB] : [pairData.a, symbolA];
+    const trades = backtest.result?.trades.filter((t) => t.symbol?.toUpperCase() === sym.toUpperCase()) ?? null;
+    return { data: other, trades };
+  }, [active?.pair, pairData, pairKey, data?.symbol, backtest.result]);
   // 圖上標記 <-> 交易明細: 指到時標出那一列, 點一下打開明細. 回測結果一變, 點選就失效
   const [hoverTrade, setHoverTrade] = useState<number | null>(null);
   const [pick, setPick] = useState<{ no: number; nonce: number; result: unknown } | null>(null);
@@ -437,7 +447,9 @@ export default function App() {
 
       <main className="app-main">
         <div className="chart-area">
+        <div className="chart-cell">
         <Chart
+          peers={chartPeers}
           data={data}
           indicators={chartIndicators}
           palette={PALETTES[paletteKey]}
@@ -452,6 +464,25 @@ export default function App() {
         />
         {loading && <div className="overlay-msg">載入中…</div>}
         {error && !loading && <div className="overlay-msg error">{error}</div>}
+        </div>
+        {companion && (
+          <div className="chart-cell">
+            <Chart
+              peers={chartPeers}
+              data={companion.data}
+              indicators={chartIndicators}
+              palette={PALETTES[paletteKey]}
+              onEdit={setEditing}
+              onRemove={removeIndicator}
+              onToggle={toggleIndicator}
+              trades={showMarkers ? companion.trades : null}
+              focus={chartFocus}
+              onTradeHover={setHoverTrade}
+              onTradeClick={(no) => setPick({ no, nonce: Date.now(), result: backtest.result })}
+              timeMode={timeMode}
+            />
+          </div>
+        )}
         </div>
         <StrategyPanel
           strategies={strategies}
