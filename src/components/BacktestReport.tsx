@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AreaSeries, ColorType, LineSeries, PriceScaleMode, createChart, type IChartApi, type UTCTimestamp } from 'lightweight-charts';
-import type { BacktestResult, LampColor, LampNow, Trade } from '../strategy/engine';
+import type { BacktestResult, LampColor, LampNow, Trade, WaveNow } from '../strategy/engine';
 import type { Strategy } from '../strategy/types';
 import type { Palette } from './Chart';
 import { fmtDisplayTime, type TimeMode } from '../time';
@@ -111,6 +111,26 @@ export function LampBar({ now, strategy: s }: { now: LampNow; strategy: Strategy
   );
 }
 
+/** 大波段部位目前該持有還是空手, 以及下一個關鍵價位 */
+export function WaveBar({ now, strategy: s }: { now: WaveNow; strategy: Strategy }) {
+  const w = s.pair?.wave;
+  if (!w) return null;
+  const { symbolA: a, symbolB: b } = s.pair!;
+  const price = now.level == null ? '' : fmtP(now.level);
+  const act = {
+    hold: `用 ${w.pct}% 資金持有 ${b}，收盤跌破 ${price} 就賣出`,
+    wait: `空手，等 ${b} 收盤到 ${price} 以上 (${w.reentry} 日新高) 才買回`,
+    red: '紅燈，空手',
+    off: `空手，${a} 沒有高於 ${w.lookback} 個交易日前`,
+  }[now.state];
+  return (
+    <div className={`lamp-bar ${now.state === 'hold' ? 'green' : ''}`}>
+      <b>🌊 大波段</b>
+      <span>{act}</span>
+    </div>
+  );
+}
+
 export function Summary({ result, palette }: { result: BacktestResult; palette: Palette }) {
   const s = result.stats;
   const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : null);
@@ -139,6 +159,9 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
   );
 }
 
+/** 大波段交易的顏色 (圖上標記與交易明細共用), 避開漲跌色與均線的顏色 */
+export const WAVE_COLOR = '#e879f9';
+
 export const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中', trail: '高點回落', switch: '讓位給主訊號', red: '紅燈' };
 
 export function TradeList({ result, palette, intraday, timezone, timeMode = 'exchange', hoverNo = null, pick = null, onSelect }: { result: BacktestResult; palette: Palette; intraday: boolean; timezone?: string; timeMode?: TimeMode; hoverNo?: number | null; pick?: { no: number; nonce: number } | null; onSelect(time: number, symbol?: string): void }) {
@@ -151,8 +174,10 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
   }, [markNo, pick?.nonce]);
   const showSymbol = result.trades.some((t) => t.symbol);
   const color = (v: number) => (v > 0 ? palette.up : v < 0 ? palette.down : undefined);
-  let cum = 0;
-  const rows = result.trades.map((t) => ({ t, cum: (cum += t.pnl) }));
+  // 累計損益照賣出順序加總 (大波段會跟其他交易重疊, 買進順序不等於賣出順序)
+  let sum = 0;
+  const cumOf = new Map([...result.trades].sort((a, b) => (a.exitTime ?? Infinity) - (b.exitTime ?? Infinity) || a.no - b.no).map((t) => [t.no, (sum += t.pnl)]));
+  const rows = result.trades.map((t) => ({ t, cum: cumOf.get(t.no)! }));
   if (rows.length === 0) return <div className="muted empty-rule">此區間沒有任何交易</div>;
   return (
     <div className="trade-table-wrap" ref={wrapRef}>
@@ -168,7 +193,7 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
             <tr key={t.no} data-no={t.no} onClick={() => onSelect(t.entryTime, t.symbol)} className={`${t.exitReason === 'open' ? 'open-trade' : ''} ${t.no === markNo ? 'marked' : ''}`}>
               <td>{t.no}</td>
               {showSymbol && <td>{t.symbol}</td>}
-              <td title={t.lamp && `買進訊號當天是${LAMP[t.lamp].name}`}>{t.trend ? '順勢' : t.side === 'long' ? '多' : '空'}{t.lamp && ` ${LAMP[t.lamp].icon}`}</td>
+              <td style={t.wave ? { color: WAVE_COLOR, fontWeight: 600 } : undefined} title={t.lamp && `買進訊號當天是${LAMP[t.lamp].name}`}>{t.wave ? '波段' : t.trend ? '順勢' : t.side === 'long' ? '多' : '空'}{t.lamp && ` ${LAMP[t.lamp].icon}`}</td>
               <td>{fmtTime(t.entryTime, intraday, timezone, timeMode)}</td>
               <td>{fmtP(t.entryPrice)}</td>
               <td>{t.exitTime == null ? '—' : fmtTime(t.exitTime, intraday, timezone, timeMode)}</td>

@@ -21,7 +21,7 @@ import type { CandleResponse } from '../api';
 import { INDICATOR_MAP, instanceLabel, type IndicatorInstance, type Series } from '../indicators';
 import { displayParts, type TimeMode } from '../time';
 import type { Trade } from '../strategy/engine';
-import { fmtSigned, fmtTime, REASON } from './BacktestReport';
+import { fmtSigned, fmtTime, REASON, WAVE_COLOR } from './BacktestReport';
 
 export interface Palette {
   up: string;
@@ -352,17 +352,17 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
         time: t(tr.entryTime),
         position: long ? 'belowBar' : 'aboveBar',
         shape: long ? 'arrowUp' : 'arrowDown',
-        color: long ? palette.up : palette.down,
-        text: tr.trend ? '順勢買' : long ? '買' : '空',
+        color: tr.wave ? WAVE_COLOR : long ? palette.up : palette.down,
+        text: tr.wave ? '波段買' : tr.trend ? '順勢買' : long ? '買' : '空',
       });
       if (tr.exitTime != null && have.has(tr.exitTime)) {
         spot(tr.no, true, tr.exitTime, long);
-        const tag = tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : tr.exitReason === 'trail' ? '回落賣' : tr.exitReason === 'switch' ? '讓位' : tr.exitReason === 'red' ? '紅燈賣' : long ? '賣' : '補';
+        const tag = tr.wave ? '波段賣' : tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : tr.exitReason === 'trail' ? '回落賣' : tr.exitReason === 'switch' ? '讓位' : tr.exitReason === 'red' ? '紅燈賣' : long ? '賣' : '補';
         list.push({
           time: t(tr.exitTime),
           position: long ? 'aboveBar' : 'belowBar',
           shape: long ? 'arrowDown' : 'arrowUp',
-          color: '#b2b5be',
+          color: tr.wave ? WAVE_COLOR : '#b2b5be',
           text: `${tag} ${tr.pnlPct >= 0 ? '+' : ''}${tr.pnlPct.toFixed(1)}%`,
         });
       }
@@ -532,7 +532,7 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     const above = !!box && tip.y > box.clientHeight - 150;
     return (
       <div className="trade-tip" style={{ left: tip.x, top: tip.y, transform: `translate(${left ? 'calc(-100% - 14px)' : '14px'}, ${above ? 'calc(-100% - 14px)' : '14px'})` }}>
-        <div className="trade-tip-title">第 {t.no} 筆{t.trend ? ' (順勢)' : ''} · {tip.exit ? (long ? '賣出' : '回補') : long ? '買進' : '放空'}</div>
+        <div className="trade-tip-title">第 {t.no} 筆{t.wave ? ' (大波段)' : t.trend ? ' (順勢)' : ''} · {tip.exit ? (long ? '賣出' : '回補') : long ? '買進' : '放空'}</div>
         <div className={tip.exit ? 'muted' : ''}>進場　{time(t.entryTime)}　{fmtPrice(t.entryPrice)}</div>
         <div className={tip.exit ? '' : 'muted'}>
           {t.exitTime == null ? `持有中　現價 ${fmtPrice(t.exitPrice)}` : `出場　${time(t.exitTime)}　${fmtPrice(t.exitPrice)}　(${REASON[t.exitReason]})`}

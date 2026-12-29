@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import type { Candle } from '../src/api';
 import { runBacktest } from '../src/strategy/engine';
 import { runPairBacktest } from '../src/strategy/pair';
-import { cond, ind, ma20DmiStrategy, macdHistStrategy, newStrategy, qqqDipSoxlStrategy, qqqLow3LampStrategy, qqqLow3LowVolStrategy, qqqLow3TrendStrategy, soxlLowVolStrategy, soxlSoxsStrategy, soxlStochLowVolStrategy } from '../src/strategy/presets';
+import { cond, ind, ma20DmiStrategy, macdHistStrategy, newStrategy, qqqDipSoxlStrategy, qqqLampWaveStrategy, qqqLow3LampStrategy, qqqLow3LowVolStrategy, qqqLow3TrendStrategy, soxlLowVolStrategy, soxlSoxsStrategy, soxlStochLowVolStrategy } from '../src/strategy/presets';
 import type { Strategy } from '../src/strategy/types';
 
 const OUT = process.argv[2];
@@ -48,6 +48,8 @@ const scenarios: { name: string; symbols: string[]; tf: string; strategy: Strate
   { name: 'S13 同 S12, 台股成本, 收盤成交, 停損 8%', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: { ...qqqLow3TrendStrategy(), feePct: 0.1425, minFee: 20, taxPct: 0.3, fillAt: 'close', stopLossPct: 8, startDate: '2011-01-01' } },
   { name: 'S14 QQQ 紅綠燈 + 三日新低買 SOXL, 本金 1,000', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: qqqLow3LampStrategy() },
   { name: 'S15 同 S14, 加上順勢, 台股成本, 收盤成交', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: { ...qqqLow3LampStrategy(), initialCapital: 10000, feePct: 0.1425, minFee: 20, taxPct: 0.3, fillAt: 'close', startDate: '2010-06-01', pair: { ...qqqLow3LampStrategy().pair!, trend: qqqLow3TrendStrategy().pair!.trend } } },
+  { name: 'S16 QQQ 紅綠燈 + 三日新低 + 大波段 SOXL, 本金 1,000', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: qqqLampWaveStrategy() },
+  { name: 'S17 同 S16, 2011 起, 主策略 100%, 台股成本, 收盤成交, 停損 8%', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: { ...qqqLampWaveStrategy(), initialCapital: 100000, sizing: { mode: 'percent', value: 100 }, feePct: 0.1425, minFee: 20, taxPct: 0.3, fillAt: 'close', stopLossPct: 8, startDate: '2011-01-01' } },
 ];
 
 const out = [];

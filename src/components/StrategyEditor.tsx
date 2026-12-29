@@ -274,6 +274,25 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
                 </div>
               </>
             )}
+            <label className="check" title="跟上面的買賣各自獨立: 用閒置的現金抓大波段, 可以跟主策略同時持有">
+              <input type="checkbox" checked={!!pair.wave} onChange={(e) => setPair({ wave: e.target.checked ? { pct: 30, lookback: 252, trailPct: 30, reentry: 100 } : null })} /> 另外用閒置現金做 {pair.symbolB || 'B'} 大波段
+            </label>
+            {pair.wave && (
+              <>
+                <div className="field-row">
+                  {([['pct', '使用資金', '%', 100], ['lookback', `${pair.symbolA || 'A'} 高於`, '根之前', 2000], ['trailPct', '高點回落', '% 賣出', 100], ['reentry', '創', '根新高買回', 2000]] as const).map(([key, label, unit, max]) => (
+                    <label className="field" key={key}>
+                      <span>{label}</span>
+                      <NumInput value={pair.wave![key]} min={1} width={60} onChange={(v) => setPair({ wave: { ...pair.wave!, [key]: Math.min(Math.round(v), max) } })} />
+                      <span className="muted">{unit}</span>
+                    </label>
+                  ))}
+                </div>
+                <div className="muted">
+                  {pair.symbolA || 'A'} 收盤高於設定的天數之前、而且不是紅燈時持有；條件不成立、紅燈，或 {pair.symbolB || 'B'} 收盤從高點回落就賣出。資金以總資產計算，現金不夠就用剩下的。停損、停利不套用。
+                </div>
+              </>
+            )}
             <div className="pair-note muted">
               兩檔共用一筆資金、同時只持有一檔 (只做多)。持有其中一檔時，另一檔的買進訊號一出現就先賣出、再用賣出所得反手買進；
               空手時哪一檔的買進條件成立就買哪一檔。條件預設各自用該檔自己的 K 線與指標計算，也可以勾選讓 B 改用 A 的指標。

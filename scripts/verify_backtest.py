@@ -167,7 +167,7 @@ class Book:
     def fee(self, amount):
         return 0 if amount == 0 else max(amount * self.s['feePct'] / 100, self.s['minFee'])
 
-    def size(self, price, closes):
+    def size(self, price, closes, total):
         s = self.s
         mode, val = s['sizing']['mode'], s['sizing']['value']
         if mode == 'shares':
@@ -178,7 +178,7 @@ class Book:
             r = [math.log(b / a) for a, b in zip(closes[-21:], closes[-20:])]
             vol = statistics.pstdev(r) * math.sqrt(252)
             val = min(100, val / vol) if vol else 100
-        budget = val if mode == 'amount' else self.cash * min(val, 100) / 100
+        budget = val if mode == 'amount' else total * min(val, 100) / 100
         return self.affordable(budget, price)
 
     def affordable(self, budget, price):
@@ -189,13 +189,18 @@ class Book:
             n -= 1
         return n
 
-    def buy(self, sym, t, price, closes, pct=None, trend=False):
-        sh = self.size(price, closes) if pct is None else self.affordable(self.cash * pct / 100, price)
+    def buy(self, sym, t, price, closes, pct=None, trend=False, total=None, free=None):
+        """total = 計算比例用的總資金, free = 實際可用的現金; 沒有另一個部位時兩者都是 cash"""
+        total = self.cash if total is None else total
+        sh = self.size(price, closes, total) if pct is None else self.affordable(total * pct / 100, price)
+        if free is not None:
+            sh = min(sh, self.affordable(free, price))
         if sh <= 0:
             return
         f = self.fee(price * sh)
-        if self.cash - price * sh - f < -1e-9:
-            self.overspend.append((t, round(self.cash - price * sh - f, 4)))
+        left = (self.cash if free is None else free) - price * sh - f
+        if left < -1e-9:
+            self.overspend.append((t, round(left, 4)))
         self.pos = {'sym': sym, 't': t, 'price': price, 'shares': sh, 'fee': f, 'trend': trend}
 
     def sell(self, t, price, reason):
@@ -286,6 +291,28 @@ def trend_states(c, trend):
     return out
 
 
+def wave_hold(ca, cb, steps, wave, lamps):
+    """大波段部位每一根收盤該不該持有: 逐段切出「A 高於 lookback 根之前」的區間, 各自往前走"""
+    close_b = [cb[j]['close'] for _, j in steps]
+    ok = [i >= wave['lookback'] and ca[i]['close'] > ca[i - wave['lookback']]['close'] for i, _ in steps]
+    out, k = [False] * len(steps), 0
+    while k < len(steps):
+        if not ok[k]:
+            k += 1
+            continue
+        end = next((m for m in range(k, len(steps)) if not ok[m]), len(steps))
+        while k < end:  # 持有一趟: 從 k 進場, 到收盤低於 (這趟最高收盤 x (1 - 回落)) 為止
+            top = close_b[k]
+            m = k
+            while m < end and close_b[m] >= top * (1 - wave['trailPct'] / 100):
+                top = max(top, close_b[m])
+                out[m] = True
+                m += 1
+            # 等買回: 超過這趟的高點, 或創 reentry 根新高
+            k = next((q for q in range(m, end) if close_b[q] > top or (q > m and q >= wave['reentry'] and close_b[q] >= max(close_b[q - wave['reentry']:q]))), end)
+    return [h and not (lamps and lamps[steps[q][0]] == 'red') for q, h in enumerate(out)]
+
+
 def lamp_colors(c, lamp):
     """每一根收盤的燈號: 直接用收盤價平均, 不經過 PoorFolio 的指標程式"""
     closes, out = [x['close'] for x in c], []
@@ -315,6 +342,28 @@ def run_pair(s, ca, cb):
     other = {'A': 'B', 'B': 'A'}
     b, eq, pend = Book(s), [], (False, None, None, False)
     lamps = lamp_colors(ca, pair['lamp']) if pair.get('lamp') else None
+    wave = pair.get('wave')
+    hold = wave_hold(ca, cb, steps, wave, lamps) if wave else None
+    w, wpend = Book(s), None  # 大波段部位: 另一本帳, 兩本帳的損益加起來才是總資金
+    w.trades, init = b.trades, s['initialCapital']
+
+    def funds(mine, theirs, k, field):
+        """進場時的 (總資金, 可用現金); 沒有大波段設定或另一本帳空手時, 可用現金不另外限制"""
+        cash = b.cash + w.cash - init
+        p = theirs.pos
+        if not p:
+            return cash, (None if not wave else cash if s['sizing']['mode'] != 'shares' else None)
+        px = bar(leg_of[p['sym']], k)[field]
+        return cash + (px - p['price']) * p['shares'] - p['fee'], cash - p['price'] * p['shares'] - p['fee']
+
+    def buy_main(leg, k, field, closes, pct, ride):
+        total, free = funds(b, w, k, field)
+        b.buy(legs[leg][0], bar('A', k)['time'], bar(leg, k)[field], closes, pct, ride, total, free)
+
+    def buy_wave(k, field):
+        total, free = funds(w, b, k, field)
+        w.buy(legs['B'][0], bar('A', k)['time'], bar('B', k)[field], [], wave['pct'], False, total, free)
+
     trend = pair.get('trend')
     riding = trend_states(cb, trend) if trend else None
     leg_of = {legs['A'][0]: 'A', legs['B'][0]: 'B'}
@@ -324,9 +373,13 @@ def run_pair(s, ca, cb):
         t = bar('A', k)['time']
         if pend[0] and b.pos:
             b.sell(t, bar(leg_of[b.pos['sym']], k)['open'], 'signal')
+        if wpend is False and w.pos:
+            w.sell(t, bar('B', k)['open'], 'signal')
         if pend[1] and not b.pos:
-            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'], upto(pend[1], k - 1), pend[2], pend[3])
-        pend = (False, None, None, False)
+            buy_main(pend[1], k, 'open', upto(pend[1], k - 1), pend[2], pend[3])
+        if wpend and not w.pos:
+            buy_wave(k, 'open')
+        pend, wpend = (False, None, None, False), None
         if b.pos and not b.pos['trend']:
             b.stops(bar(leg_of[b.pos['sym']], k), t)
         do_exit, enter, pct, ride = False, None, None, False
@@ -352,13 +405,24 @@ def run_pair(s, ca, cb):
         if s['fillAt'] == 'close':
             if do_exit and b.pos:
                 b.sell(t, bar(leg_of[b.pos['sym']], k)['close'], 'signal')
+            if wave and w.pos and not hold[k]:
+                w.sell(t, bar('B', k)['close'], 'signal')
             if enter and not b.pos:
-                b.buy(legs[enter][0], t, bar(enter, k)['close'], upto(enter, k), pct, ride)
+                buy_main(enter, k, 'close', upto(enter, k), pct, ride)
+            if wave and hold[k] and not w.pos:
+                buy_wave(k, 'close')
         elif k + 1 < n:
             pend = (do_exit, enter, pct, ride)
-        eq.append(b.equity({legs['A'][0]: bar('A', k)['close'], legs['B'][0]: bar('B', k)['close']}))
+            wpend = hold[k] if wave else None
+        px = {legs['A'][0]: bar('A', k)['close'], legs['B'][0]: bar('B', k)['close']}
+        eq.append(b.equity(px) + w.equity(px) - init)
     if b.pos:
         b.sell(bar('A', n - 1)['time'], bar(leg_of[b.pos['sym']], n - 1)['close'], 'open')
+    if w.pos:
+        w.sell(bar('A', n - 1)['time'], bar('B', n - 1)['close'], 'open')
+    b.overspend += w.overspend
+    if wave:
+        b.trades.sort(key=lambda x: x['entryTime'])
     held = 'A' if s['entry']['conditions'] else 'B'  # A 只當訊號時, 買進持有看 B
     a0 = bar(held, st)['close']
     bh = [s['initialCapital'] * bar(held, k)['close'] / a0 for k in range(st, n)]

@@ -22,6 +22,7 @@ export interface Trade {
   symbol?: string; // 雙標的策略: 這筆交易的標的
   trend?: boolean; // 這筆是「空手時順勢持有」的部位
   lamp?: LampColor; // 有設定紅綠燈時: 買進訊號當天的燈號
+  wave?: boolean; // 這筆是大波段部位
 }
 
 export type LampColor = 'green' | 'yellow' | 'red';
@@ -71,6 +72,13 @@ export interface BacktestResult {
   startIdx: number;
   warnings: string[];
   lamp?: LampNow; // 有設定紅綠燈時: 最後一根 K 棒的燈號
+  wave?: WaveNow; // 有設定大波段部位時: 最後一根 K 棒的狀態
+}
+
+/** hold = 該持有, red = 紅燈, wait = 回落賣出後等新高, off = A 沒有高於 lookback 根之前 */
+export interface WaveNow {
+  state: 'hold' | 'red' | 'wait' | 'off';
+  level: number | null; // hold: 收盤跌破這個價就賣; wait: 收盤到這個價以上才買回
 }
 
 export interface LampNow {

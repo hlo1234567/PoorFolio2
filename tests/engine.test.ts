@@ -335,9 +335,9 @@ describe('補新策略給已有存檔的使用者', () => {
     const saved = [newStrategy('我的策略')];
     const first = seedStrategies(saved);
     const second = seedStrategies(saved);
-    expect(second.map((s) => s.name)).toEqual(['我的策略', 'MACD 柱狀體 + 零軸', 'MA20 + MACD 柱狀體', 'MA20 + DMI', 'SOXL / SOXS 反手 (範例)', 'BITX EMA20 / EMA60 交叉', 'MACD DIF 穿越 0 軸', 'MACD DIF 在 DEA 上 或 0 軸上', ...SOXL_TOP.map(([n]) => n), 'EMA20 + MACD 0 軸', 'EMA10 + Stoch (thinkorswim)', 'SOXL EMA20 / EMA60 交叉 (2025 起)', 'EMA2 + Stoch (thinkorswim)', 'EMA2 + MACD DIF / DEA', 'DMI + MACD DIF / DEA (2025 起)', 'DMI + MACD DIF 0 軸 (2025 起)', '60分 SOXL SMA10/100 反手 SOXS', '60分 只做 SOXS (看 SOXL SMA10/100)', '60分 SOXS SMA10/100 (2026/7 起)', '60分 SOXS MACD (0 軸上不賣, 2026/7 起)', 'QQQ 急跌買 SOXL (依波動率)', 'MACD 綠買 / 紅賣 (DI+ 在上不賣)', 'SOXL KD 弱 + 量縮', 'SOXL 雙量縮', 'QQQ 三日新低 + 量縮買 SOXL', 'QQQ 三日新低 + 空手時順勢 SOXL', 'QQQ 紅綠燈 + 三日新低買 SOXL']);
+    expect(second.map((s) => s.name)).toEqual(['我的策略', 'MACD 柱狀體 + 零軸', 'MA20 + MACD 柱狀體', 'MA20 + DMI', 'SOXL / SOXS 反手 (範例)', 'BITX EMA20 / EMA60 交叉', 'MACD DIF 穿越 0 軸', 'MACD DIF 在 DEA 上 或 0 軸上', ...SOXL_TOP.map(([n]) => n), 'EMA20 + MACD 0 軸', 'EMA10 + Stoch (thinkorswim)', 'SOXL EMA20 / EMA60 交叉 (2025 起)', 'EMA2 + Stoch (thinkorswim)', 'EMA2 + MACD DIF / DEA', 'DMI + MACD DIF / DEA (2025 起)', 'DMI + MACD DIF 0 軸 (2025 起)', '60分 SOXL SMA10/100 反手 SOXS', '60分 只做 SOXS (看 SOXL SMA10/100)', '60分 SOXS SMA10/100 (2026/7 起)', '60分 SOXS MACD (0 軸上不賣, 2026/7 起)', 'QQQ 急跌買 SOXL (依波動率)', 'MACD 綠買 / 紅賣 (DI+ 在上不賣)', 'SOXL KD 弱 + 量縮', 'SOXL 雙量縮', 'QQQ 三日新低 + 量縮買 SOXL', 'QQQ 三日新低 + 空手時順勢 SOXL', 'QQQ 紅綠燈 + 三日新低買 SOXL', 'QQQ 紅綠燈 + 三日新低 + 大波段 SOXL']);
     expect(second.map((s) => s.id)).toEqual(first.map((s) => s.id));
-    expect(newestSeedId(second)).toBe('seed-qqqLow3Lamp');
+    expect(newestSeedId(second)).toBe('seed-qqqLampWave');
     markSeeded(second);
     expect(seedStrategies(saved)).toBe(saved); // 使用者之後刪掉也不會再補回
     expect(newestSeedId(second)).toBeNull();
@@ -347,7 +347,7 @@ describe('補新策略給已有存檔的使用者', () => {
     stubStorage();
     const saved = [newStrategy('我的策略')];
     markSeeded(saved);
-    expect(seedStrategies(saved)).toHaveLength(36);
+    expect(seedStrategies(saved)).toHaveLength(37);
     vi.unstubAllGlobals();
   });
   it('內建策略都用下一根開盤成交; 指定美股標的的不收手續費', () => {

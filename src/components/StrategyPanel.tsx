@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { BacktestResult } from '../strategy/engine';
 import type { Strategy } from '../strategy/types';
 import type { TimeMode } from '../time';
-import { fmtSigned, LampBar, Summary, TradeList } from './BacktestReport';
+import { fmtSigned, LampBar, Summary, TradeList, WaveBar } from './BacktestReport';
 import type { Palette } from './Chart';
 import StrategyEditor from './StrategyEditor';
 
@@ -145,6 +145,7 @@ export default function StrategyPanel(p: Props) {
       </div>
 
       {active && p.result?.lamp && <LampBar now={p.result.lamp} strategy={active} />}
+      {active && p.result?.wave && <WaveBar now={p.result.wave} strategy={active} />}
       {p.notice && (
         <div className="notice">
           <div>{p.notice.map((x, i) => <div key={i}>{x}</div>)}</div>

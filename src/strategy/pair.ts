@@ -1,7 +1,7 @@
 import type { Candle } from '../api';
 import { INDICATOR_MAP, type Series } from '../indicators';
-import { clipToEndDate, computeStats, evalGroup, sharesFor, sharesForBudget, type BacktestResult, type EquityPoint, type LampNow, type Trade } from './engine';
-import type { Lamp, Strategy } from './types';
+import { clipToEndDate, computeStats, evalGroup, sharesFor, sharesForBudget, type BacktestResult, type EquityPoint, type LampNow, type Trade, type WaveNow } from './engine';
+import type { Lamp, Strategy, Wave } from './types';
 
 /** 每一根收盤時的燈號 (規則見 Lamp) */
 export function lampStates(lamp: Lamp, c: Candle[]): LampNow[] {
@@ -32,12 +32,32 @@ export function trendSignal(when: boolean[], closes: number[], trailPct: number 
   });
 }
 
+/** 大波段部位每一根收盤時的狀態 (規則見 Wave). ok = A 高於 lookback 根之前; closes = B 收盤 */
+export function waveStates(w: Wave, ok: boolean[], red: boolean[], closes: number[]): WaveNow[] {
+  let peak: number | null = null; // 這一段的最高收盤價; null = 條件不成立
+  let waiting = false;
+  return closes.map((c, i) => {
+    if (!ok[i]) {
+      peak = null;
+      waiting = false;
+      return { state: 'off', level: null };
+    }
+    if (peak == null || c > peak || (waiting && i >= w.reentry && c >= Math.max(...closes.slice(i - w.reentry, i)))) {
+      peak = c;
+      waiting = false;
+    } else if (c < peak * (1 - w.trailPct / 100)) waiting = true;
+    if (waiting) return { state: 'wait', level: Math.min(peak, i + 1 >= w.reentry ? Math.max(...closes.slice(i + 1 - w.reentry, i + 1)) : peak) };
+    return { state: red[i] ? 'red' : 'hold', level: peak * (1 - w.trailPct / 100) };
+  });
+}
+
 /**
- * 雙標的反手回測 (只做多, 共用一筆資金, 同時只持有一檔):
+ * 雙標的反手回測 (只做多, 共用一筆資金, 主策略同時只持有一檔):
  * - 持有 X 時: X 的出場條件成立 → 賣出 X; 另一檔 Y 的買進訊號剛出現 (上一根還不成立) → 賣出 X 並用賣出所得買進 Y (反手)
  * - 空手時: 哪一檔的進場條件成立就買哪一檔 (同一根兩檔都成立時以 A 為優先)
  * - 空手且沒有買進訊號時: 有設定 pair.trend 就依趨勢用部分資金持有 B; 主訊號出現時先賣掉再照常買進
  * - 有設定 pair.lamp 時: 紅燈不買進且賣出持股, 黃燈改用較小的部位
+ * - 有設定 pair.wave 時: 另外用閒置的現金持有 B 的大波段部位, 跟主策略各自買賣
  * - 停損 / 停利、手續費、交易稅、部位大小沿用策略設定
  * 兩檔只在「都有 K 棒」的時間點交易; 條件各自用自己的完整 K 線計算.
  */
@@ -65,7 +85,8 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const trendWhen = trend ? evalGroup(trend.when, candlesB, new Map()) : [];
   const trendOn = trend ? trendSignal(trendWhen, candlesB.map((c) => c.close), trend.trailPct) : [];
   const lamps = pair.lamp ? lampStates(pair.lamp, candlesA) : null;
-  if (!s.entry.conditions.length && !pair.entryB.conditions.length) warnings.push('兩檔都尚未設定進場條件');
+  const wave = pair.wave ?? null;
+  if (!s.entry.conditions.length && !pair.entryB.conditions.length && !wave) warnings.push('兩檔都尚未設定進場條件');
 
   // 對齊兩檔共同的時間點
   const idxB = new Map(candlesB.map((c, i) => [c.time, i]));
@@ -82,6 +103,15 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   /** 訊號陣列的索引: B 用 A 的指標時, 對應到 A 的 K 棒 */
   const si = (l: Leg, k: number) => (l === 'B' && pair.bUsesA ? steps[k].ia : at(l, k));
 
+  const waves = wave
+    ? waveStates(
+        wave,
+        steps.map(({ ia }) => ia >= wave.lookback && candlesA[ia].close > candlesA[ia - wave.lookback].close),
+        steps.map(({ ia }) => lamps?.[ia].color === 'red'),
+        steps.map(({ ib }) => candlesB[ib].close)
+      )
+    : null;
+
   let startK = 0;
   if (s.startDate) {
     const t = Date.parse(s.startDate + 'T00:00:00Z') / 1000;
@@ -94,9 +124,11 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const DAY = 86400;
   const taxRate = (dayTrade: boolean) => (dayTrade ? s.dayTradeTaxPct ?? s.taxPct : s.taxPct) / 100;
 
-  interface Pos { leg: Leg; trend: boolean; k: number; entryPrice: number; shares: number; entryFee: number; runUp: number; drawdown: number; lamp?: LampNow['color'] }
+  interface Pos { leg: Leg; trend: boolean; wave: boolean; k: number; entryPrice: number; shares: number; entryFee: number; runUp: number; drawdown: number; lamp?: LampNow['color'] }
   let cash = s.initialCapital;
   let pos: Pos | null = null;
+  let wavePos: Pos | null = null;
+  let pendingWave: { exit: Trade['exitReason'] | null; enter: boolean } = { exit: null, enter: false };
   type Plan = { exit: Trade['exitReason'] | null; enter: Leg | null; trend: boolean };
   const nothing: Plan = { exit: null, enter: null, trend: false };
   let pending = nothing;
@@ -108,20 +140,25 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const bhBase = n > startK ? bar(bhLeg, startK).close : 0;
 
   /** sigK = 訊號成立的時間點 */
-  const open = (leg: Leg, k: number, price: number, sigK: number, asTrend: boolean) => {
+  const open = (leg: Leg, k: number, price: number, sigK: number, asTrend: boolean, asWave = false) => {
     const lamp = lamps?.[steps[sigK].ia].color;
-    const pct = asTrend ? trend!.pct : lamp === 'yellow' ? pair.lamp!.yellowPct : null;
+    const pct = asWave ? wave!.pct : asTrend ? trend!.pct : lamp === 'yellow' ? pair.lamp!.yellowPct : null;
     if (pct === 0) return; // 黃燈設 0% = 黃燈也不做
-    const shares = pct != null ? sharesForBudget((cash * Math.min(pct, 100)) / 100, price, fee, s.minFee) : sharesFor(s, cash, price, legs[leg].candles, at(leg, sigK));
+    // 另一個部位還在時: 比例以目前總資金 (含浮動損益) 計算, 但最多只能用掉剩下的現金
+    const o = (asWave ? pos : wavePos) as Pos | null;
+    const total = o ? cash + (bar(o.leg, k)[s.fillAt === 'close' ? 'close' : 'open'] - o.entryPrice) * o.shares - o.entryFee : cash;
+    let shares = pct != null ? sharesForBudget((total * Math.min(pct, 100)) / 100, price, fee, s.minFee) : sharesFor(s, total, price, legs[leg].candles, at(leg, sigK));
+    if (o) shares = Math.min(shares, sharesForBudget(cash - o.entryPrice * o.shares - o.entryFee, price, fee, s.minFee));
     if (shares <= 0) {
       if (!warnings.includes('資金不足以買進 1 股, 部分訊號被略過')) warnings.push('資金不足以買進 1 股, 部分訊號被略過');
       return;
     }
-    pos = { leg, trend: asTrend, k, entryPrice: price, shares, entryFee: feeOf(price, shares), runUp: 0, drawdown: 0, lamp };
+    const opened: Pos = { leg, trend: asTrend, wave: asWave, k, entryPrice: price, shares, entryFee: feeOf(price, shares), runUp: 0, drawdown: 0, lamp };
+    if (asWave) wavePos = opened;
+    else pos = opened;
   };
 
-  const close = (k: number, price: number, reason: Trade['exitReason']) => {
-    const p = pos!;
+  const close = (k: number, price: number, reason: Trade['exitReason'], p: Pos = pos!) => {
     const entryBar = bar(p.leg, p.k);
     const exitBar = bar(p.leg, k);
     const dayTrade = reason !== 'open' && Math.floor(entryBar.time / DAY) === Math.floor(exitBar.time / DAY);
@@ -149,15 +186,20 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
       drawdown: p.drawdown,
       ...(p.trend ? { trend: true } : {}),
       ...(p.lamp ? { lamp: p.lamp } : {}),
+      ...(p.wave ? { wave: true } : {}),
     });
-    pos = null;
+    if (p.wave) wavePos = null;
+    else pos = null;
   };
 
   for (let k = startK; k < n; k++) {
     // 1) 上一根收盤的訊號在本根開盤成交: 先賣後買 (反手時用賣出所得買進)
     if (pending.exit && pos) close(k, bar((pos as Pos).leg, k).open, pending.exit);
+    if (pendingWave.exit && wavePos) close(k, bar('B', k).open, pendingWave.exit, wavePos);
     if (pending.enter && !pos) open(pending.enter, k, bar(pending.enter, k).open, k - 1, pending.trend);
+    if (pendingWave.enter && !wavePos) open('B', k, bar('B', k).open, k - 1, false, true);
     pending = nothing;
+    pendingWave = { exit: null, enter: false };
 
     // 2) 持有中的那檔: 盤中停損 / 停利 (同一根都觸及時保守假設先停損)
     if (pos && !(pos as Pos).trend) {
@@ -168,8 +210,8 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
       if (sl != null && b.low <= sl) close(k, b.open <= sl ? b.open : sl, 'stopLoss');
       else if (tp != null && b.high >= tp) close(k, b.open >= tp ? b.open : tp, 'takeProfit');
     }
-    if (pos) {
-      const p = pos as Pos;
+    for (const p of [pos, wavePos] as (Pos | null)[]) {
+      if (!p) continue;
       const b = bar(p.leg, k);
       p.runUp = Math.max(p.runUp, (b.high - p.entryPrice) * p.shares);
       p.drawdown = Math.min(p.drawdown, (b.low - p.entryPrice) * p.shares);
@@ -213,16 +255,22 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
       asTrend = false;
       if (held && doExit !== 'signal') doExit = 'red';
     }
+    // 大波段部位: 狀態是 hold 就持有, 其他就賣出; 跟主策略互不影響
+    const ws = waves?.[k].state;
+    const waveEnter = ws === 'hold' && !wavePos;
+    const waveExit: Trade['exitReason'] | null = wavePos && ws !== 'hold' ? (ws === 'wait' ? 'trail' : ws === 'red' ? 'red' : 'signal') : null;
     if (s.fillAt === 'close') {
       if (doExit && pos) close(k, bar((pos as Pos).leg, k).close, doExit);
+      if (waveExit) close(k, bar('B', k).close, waveExit, wavePos!);
       if (enter && !pos) open(enter, k, bar(enter, k).close, k, asTrend);
+      if (waveEnter) open('B', k, bar('B', k).close, k, false, true);
     } else if (k + 1 < n) {
       pending = { exit: doExit, enter, trend: asTrend };
+      pendingWave = { exit: waveExit, enter: waveEnter };
     }
 
-    if (pos) barsInMarket++;
-    const p = pos as Pos | null;
-    const unreal = p ? (bar(p.leg, k).close - p.entryPrice) * p.shares - p.entryFee : 0;
+    if (pos || wavePos) barsInMarket++;
+    const unreal = ([pos, wavePos] as (Pos | null)[]).reduce((a, p) => a + (p ? (bar(p.leg, k).close - p.entryPrice) * p.shares - p.entryFee : 0), 0);
     equity.push({
       time: bar('A', k).time,
       equity: cash + unreal,
@@ -230,7 +278,10 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
     });
   }
   if (pos) close(n - 1, bar((pos as Pos).leg, n - 1).close, 'open');
+  if (wavePos) close(n - 1, bar('B', n - 1).close, 'open', wavePos);
 
   const alignedA = steps.map((x) => candlesA[x.ia]);
-  return { trades, equity, stats: computeStats(s, trades, equity, alignedA, startK, barsInMarket), startIdx: startK, warnings, ...(lamps?.length ? { lamp: lamps[lamps.length - 1] } : {}) };
+  const stats = computeStats(s, trades, equity, alignedA, startK, barsInMarket); // 連續虧損照賣出順序算, 所以在重新編號之前
+  if (wave) trades.sort((a, b) => a.entryTime - b.entryTime).forEach((t, i) => (t.no = i + 1)); // 兩個部位會重疊: 編號照買進順序
+  return { trades, equity, stats, startIdx: startK, warnings, ...(lamps?.length ? { lamp: lamps[lamps.length - 1] } : {}), ...(waves?.length ? { wave: waves[waves.length - 1] } : {}) };
 }

@@ -48,6 +48,21 @@ export interface PairSettings {
   trend?: TrendHold | null;
   /** 紅綠燈: 依 A 的均線決定能不能做、用多少資金 */
   lamp?: Lamp | null;
+  /** 大波段部位: 跟主策略同時持有 B, 用閒置的現金 */
+  wave?: Wave | null;
+}
+
+/**
+ * 大波段部位, 每根收盤判斷, 跟主策略的部位各自買賣 (可以同時持有):
+ * 買 = A 收盤高於 lookback 根之前, 而且不是紅燈; 進場用總資金的 pct%, 現金不夠就用剩下的.
+ * 賣 = 不再高於 lookback 根之前 / 紅燈 / B 收盤從這段的最高收盤價回落超過 trailPct%.
+ * 回落賣出後, 等 B 收盤創 reentry 根新高 (或 A 的條件中斷後重新成立) 才買回. 停損 / 停利不套用.
+ */
+export interface Wave {
+  pct: number;
+  lookback: number;
+  trailPct: number;
+  reentry: number;
 }
 
 /**

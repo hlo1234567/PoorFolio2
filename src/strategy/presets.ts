@@ -256,7 +256,7 @@ const SOXL_EMA2060_NAME = 'SOXL EMA20 / EMA60 交叉 (2025 起)';
 /** 規則內容是否相同 (忽略 id 與名稱) */
 const ruleKey = (x: Strategy) => JSON.stringify({ ...x, id: null, name: null }, (k, v) => (k === 'id' ? undefined : v));
 const isEmpty = (x: Strategy) =>
-  x.entry.conditions.length === 0 && x.exit.conditions.length === 0 && (!x.pair || (x.pair.entryB.conditions.length === 0 && x.pair.exitB.conditions.length === 0 && !x.pair.trend?.when.conditions.length));
+  x.entry.conditions.length === 0 && x.exit.conditions.length === 0 && (!x.pair || (x.pair.entryB.conditions.length === 0 && x.pair.exitB.conditions.length === 0 && !x.pair.trend?.when.conditions.length && !x.pair.wave));
 
 /** 整理清單: 拿掉沒有任何條件的空策略, 以及規則完全相同的重複策略 (保留第一個) */
 export function cleanupStrategies(list: Strategy[]): { keep: Strategy[]; removed: { name: string; reason: string }[] } {
@@ -541,6 +541,17 @@ export function qqqLow3LampStrategy(): Strategy {
 }
 const QQQ_LOW3_LAMP_NAME = 'QQQ 紅綠燈 + 三日新低買 SOXL';
 
+/**
+ * 紅綠燈 + 三日新低 (規則不變) + 大波段部位: QQQ 高於一年前就用 30% 資金持有 SOXL, 高點回落 30% 離場, 創 100 日新高買回.
+ * 注意: 用 2017 年以前的資料從約 1,200 種組合挑出, 2018 年後驗收; 盤整年份 (2018, 2022) 會更差.
+ * 換到半導體以外的市場, 大波段的進場時機沒有比隨機好, 多賺的主要來自 SOXL 本身的大漲. 先用模擬單追蹤.
+ */
+export function qqqLampWaveStrategy(): Strategy {
+  const s = qqqLow3LampStrategy();
+  return { ...s, name: QQQ_LAMP_WAVE_NAME, pair: { ...s.pair!, wave: { pct: 30, lookback: 252, trailPct: 30, reentry: 100 } } };
+}
+const QQQ_LAMP_WAVE_NAME = 'QQQ 紅綠燈 + 三日新低 + 大波段 SOXL';
+
 // 要補給已有存檔使用者的策略. 較舊的旗標曾在策略未加入時就被寫入 (StrictMode / 熱更新), 改用 v2 鍵重新補一次
 const SEEDS: [string, string, () => Strategy][] = [
   ['macdHist', MACD_HIST_NAME, macdHistStrategy],
@@ -569,6 +580,7 @@ const SEEDS: [string, string, () => Strategy][] = [
   ['qqqLow3LowVol', QQQ_LOW3_NAME, qqqLow3LowVolStrategy],
   ['qqqLow3Trend', QQQ_LOW3_TREND_NAME, qqqLow3TrendStrategy],
   ['qqqLow3Lamp', QQQ_LOW3_LAMP_NAME, qqqLow3LampStrategy],
+  ['qqqLampWave', QQQ_LAMP_WAVE_NAME, qqqLampWaveStrategy],
 ];
 const seedFlag = (key: string) => `pf.seeded.v2.${key}`;
 const pendingSeeds = () => {
