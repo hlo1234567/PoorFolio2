@@ -12,7 +12,7 @@ export const EMPTY_VIEW: StrategyView = { tweaks: {}, extra: [] };
 /** 策略條件 (含雙標的的 B) 用到的指標, 相同指標與參數只列一次. uid 由指標與參數決定, 所以重算後不變 */
 export function strategyIndicators(s: Strategy): IndicatorInstance[] {
   const out: IndicatorInstance[] = [];
-  const groups = [s.entry, s.exit, s.pair?.entryB, s.pair?.exitB];
+  const groups = [s.entry, s.exit, s.pair?.entryB, s.pair?.exitB, s.pair?.trend?.when];
   for (const o of groups.flatMap((g) => g?.conditions ?? []).flatMap((c) => [c.left, c.right])) {
     const def = o.kind === 'indicator' ? INDICATOR_MAP[o.defId] : undefined;
     if (o.kind !== 'indicator' || !def) continue;

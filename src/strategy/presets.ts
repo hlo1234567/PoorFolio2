@@ -256,7 +256,7 @@ const SOXL_EMA2060_NAME = 'SOXL EMA20 / EMA60 交叉 (2025 起)';
 /** 規則內容是否相同 (忽略 id 與名稱) */
 const ruleKey = (x: Strategy) => JSON.stringify({ ...x, id: null, name: null }, (k, v) => (k === 'id' ? undefined : v));
 const isEmpty = (x: Strategy) =>
-  x.entry.conditions.length === 0 && x.exit.conditions.length === 0 && (!x.pair || (x.pair.entryB.conditions.length === 0 && x.pair.exitB.conditions.length === 0));
+  x.entry.conditions.length === 0 && x.exit.conditions.length === 0 && (!x.pair || (x.pair.entryB.conditions.length === 0 && x.pair.exitB.conditions.length === 0 && !x.pair.trend?.when.conditions.length));
 
 /** 整理清單: 拿掉沒有任何條件的空策略, 以及規則完全相同的重複策略 (保留第一個) */
 export function cleanupStrategies(list: Strategy[]): { keep: Strategy[]; removed: { name: string; reason: string }[] } {
@@ -516,6 +516,21 @@ export function qqqLow3LowVolStrategy(): Strategy {
 }
 const QQQ_LOW3_NAME = 'QQQ 三日新低 + 量縮買 SOXL';
 
+/**
+ * 三日新低 (規則不變) + 空手時順勢: SOXL SMA10 > SMA100 時用 30% 資金持有 SOXL, 收盤從高點回落 30% 先離場.
+ * 注意: 順勢部分是看過 2026 年 3~6 月的大漲後才設計的, 試過約 100 種組合; 先用模擬單追蹤.
+ */
+export function qqqLow3TrendStrategy(): Strategy {
+  const s = qqqLow3LowVolStrategy();
+  return {
+    ...s,
+    name: QQQ_LOW3_TREND_NAME,
+    initialCapital: 10000, // 順勢只用三成資金, 本金太小會買不到整股
+    pair: { ...s.pair!, trend: { pct: 30, when: { logic: 'and', conditions: [cond(ind('sma', { length: 10 }), 'gt', ind('sma', { length: 100 }))] }, trailPct: 30 } },
+  };
+}
+const QQQ_LOW3_TREND_NAME = 'QQQ 三日新低 + 空手時順勢 SOXL';
+
 // 要補給已有存檔使用者的策略. 較舊的旗標曾在策略未加入時就被寫入 (StrictMode / 熱更新), 改用 v2 鍵重新補一次
 const SEEDS: [string, string, () => Strategy][] = [
   ['macdHist', MACD_HIST_NAME, macdHistStrategy],
@@ -542,6 +557,7 @@ const SEEDS: [string, string, () => Strategy][] = [
   ['soxlStochLowVol', STOCH_LOWVOL_NAME, soxlStochLowVolStrategy],
   ['soxlLowVol', LOWVOL_NAME, soxlLowVolStrategy],
   ['qqqLow3LowVol', QQQ_LOW3_NAME, qqqLow3LowVolStrategy],
+  ['qqqLow3Trend', QQQ_LOW3_TREND_NAME, qqqLow3TrendStrategy],
 ];
 const seedFlag = (key: string) => `pf.seeded.v2.${key}`;
 const pendingSeeds = () => {

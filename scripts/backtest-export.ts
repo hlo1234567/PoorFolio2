@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import type { Candle } from '../src/api';
 import { runBacktest } from '../src/strategy/engine';
 import { runPairBacktest } from '../src/strategy/pair';
-import { cond, ind, ma20DmiStrategy, macdHistStrategy, newStrategy, qqqDipSoxlStrategy, qqqLow3LowVolStrategy, soxlLowVolStrategy, soxlSoxsStrategy, soxlStochLowVolStrategy } from '../src/strategy/presets';
+import { cond, ind, ma20DmiStrategy, macdHistStrategy, newStrategy, qqqDipSoxlStrategy, qqqLow3LowVolStrategy, qqqLow3TrendStrategy, soxlLowVolStrategy, soxlSoxsStrategy, soxlStochLowVolStrategy } from '../src/strategy/presets';
 import type { Strategy } from '../src/strategy/types';
 
 const OUT = process.argv[2];
@@ -44,6 +44,8 @@ const scenarios: { name: string; symbols: string[]; tf: string; strategy: Strate
   { name: 'S9 SOXL KD 弱 + 量縮, 本金 1,000', symbols: ['SOXL'], tf: '1D', strategy: soxlStochLowVolStrategy() },
   { name: 'S10 SOXL 雙量縮, 本金 1,000', symbols: ['SOXL'], tf: '1D', strategy: soxlLowVolStrategy() },
   { name: 'S11 QQQ 三日新低 + 量縮買 SOXL, 本金 1,000', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: qqqLow3LowVolStrategy() },
+  { name: 'S12 QQQ 三日新低 + 空手時順勢 SOXL', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: qqqLow3TrendStrategy() },
+  { name: 'S13 同 S12, 台股成本, 收盤成交, 停損 8%', symbols: ['QQQ', 'SOXL'], tf: '1D', strategy: { ...qqqLow3TrendStrategy(), feePct: 0.1425, minFee: 20, taxPct: 0.3, fillAt: 'close', stopLossPct: 8, startDate: '2011-01-01' } },
 ];
 
 const out = [];

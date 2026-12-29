@@ -353,11 +353,11 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
         position: long ? 'belowBar' : 'aboveBar',
         shape: long ? 'arrowUp' : 'arrowDown',
         color: long ? palette.up : palette.down,
-        text: long ? '買' : '空',
+        text: tr.trend ? '順勢買' : long ? '買' : '空',
       });
       if (tr.exitTime != null && have.has(tr.exitTime)) {
         spot(tr.no, true, tr.exitTime, long);
-        const tag = tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : long ? '賣' : '補';
+        const tag = tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : tr.exitReason === 'trail' ? '回落賣' : tr.exitReason === 'switch' ? '讓位' : long ? '賣' : '補';
         list.push({
           time: t(tr.exitTime),
           position: long ? 'aboveBar' : 'belowBar',
@@ -532,7 +532,7 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     const above = !!box && tip.y > box.clientHeight - 150;
     return (
       <div className="trade-tip" style={{ left: tip.x, top: tip.y, transform: `translate(${left ? 'calc(-100% - 14px)' : '14px'}, ${above ? 'calc(-100% - 14px)' : '14px'})` }}>
-        <div className="trade-tip-title">第 {t.no} 筆 · {tip.exit ? (long ? '賣出' : '回補') : long ? '買進' : '放空'}</div>
+        <div className="trade-tip-title">第 {t.no} 筆{t.trend ? ' (順勢)' : ''} · {tip.exit ? (long ? '賣出' : '回補') : long ? '買進' : '放空'}</div>
         <div className={tip.exit ? 'muted' : ''}>進場　{time(t.entryTime)}　{fmtPrice(t.entryPrice)}</div>
         <div className={tip.exit ? '' : 'muted'}>
           {t.exitTime == null ? `持有中　現價 ${fmtPrice(t.exitPrice)}` : `出場　${time(t.exitTime)}　${fmtPrice(t.exitPrice)}　(${REASON[t.exitReason]})`}

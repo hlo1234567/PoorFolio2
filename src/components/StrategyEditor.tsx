@@ -272,6 +272,30 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
               </div>
               <RuleGroupEditor title={`${pair.symbolB || 'B'} 買進`} hint={pair.bUsesA ? `以 ${pair.symbolA || 'A'} 的 K 線計算` : '以 B 的 K 線計算'} group={pair.entryB} onChange={(g) => setPair({ entryB: g })} />
               <RuleGroupEditor title={`${pair.symbolB || 'B'} 賣出`} hint="持有 B 時，條件成立即賣出" group={pair.exitB} onChange={(g) => setPair({ exitB: g })} />
+              <label className="check" title="沒有買賣訊號、手上空著的時候, 只要趨勢成立就用部分資金持有 B; 主要的買進訊號一出現會先賣掉, 再照常買進">
+                <input
+                  type="checkbox"
+                  checked={!!pair.trend}
+                  onChange={(e) =>
+                    setPair({ trend: e.target.checked ? { pct: 30, when: { logic: 'and', conditions: [cond(ind('sma', { length: 10 }), 'gt', ind('sma', { length: 100 }))] }, trailPct: 30 } : null })
+                  }
+                />{' '}
+                空手時順勢持有 {pair.symbolB || 'B'}
+              </label>
+              {pair.trend && (
+                <>
+                  <RuleGroupEditor title="順勢條件" hint={`條件成立期間持有，以 ${pair.symbolB || 'B'} 的 K 線計算`} group={pair.trend.when} onChange={(when) => setPair({ trend: { ...pair.trend!, when } })} />
+                  <div className="field-row">
+                    <label className="field">
+                      <span>使用資金</span>
+                      <NumInput value={pair.trend.pct} min={1} step={5} width={64} onChange={(v) => setPair({ trend: { ...pair.trend!, pct: Math.min(v, 100) } })} />
+                      <span className="muted">%</span>
+                    </label>
+                    <OptionalPct label="從高點回落賣出" v={pair.trend.trailPct} onChange={(v) => setPair({ trend: { ...pair.trend!, trailPct: v } })} />
+                  </div>
+                  <div className="muted">回落以收盤價計算；賣出後要再創新高，或趨勢重新成立才買回。右邊的停損、停利不套用在順勢部位。</div>
+                </>
+              )}
             </div>
           </>
         )}

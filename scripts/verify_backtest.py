@@ -168,7 +168,7 @@ class Book:
         return 0 if amount == 0 else max(amount * self.s['feePct'] / 100, self.s['minFee'])
 
     def size(self, price, closes):
-        s, unit = self.s, price * (1 + self.s['feePct'] / 100)
+        s = self.s
         mode, val = s['sizing']['mode'], s['sizing']['value']
         if mode == 'shares':
             return int(val)
@@ -179,20 +179,24 @@ class Book:
             vol = statistics.pstdev(r) * math.sqrt(252)
             val = min(100, val / vol) if vol else 100
         budget = val if mode == 'amount' else self.cash * min(val, 100) / 100
-        # 買得起的最多股數: 股價 x 股數 + 手續費 (含最低手續費) <= 預算
+        return self.affordable(budget, price)
+
+    def affordable(self, budget, price):
+        """買得起的最多股數: 股價 x 股數 + 手續費 (含最低手續費) <= 預算"""
+        unit = price * (1 + self.s['feePct'] / 100)
         n = math.floor(budget / unit) if budget > 0 else 0
         while n > 0 and price * n + self.fee(price * n) > budget + 1e-9:
             n -= 1
         return n
 
-    def buy(self, sym, t, price, closes):
-        sh = self.size(price, closes)
+    def buy(self, sym, t, price, closes, pct=None):
+        sh = self.size(price, closes) if pct is None else self.affordable(self.cash * pct / 100, price)
         if sh <= 0:
             return
         f = self.fee(price * sh)
         if self.cash - price * sh - f < -1e-9:
             self.overspend.append((t, round(self.cash - price * sh - f, 4)))
-        self.pos = {'sym': sym, 't': t, 'price': price, 'shares': sh, 'fee': f}
+        self.pos = {'sym': sym, 't': t, 'price': price, 'shares': sh, 'fee': f, 'trend': pct is not None}
 
     def sell(self, t, price, reason):
         p = self.pos
@@ -262,6 +266,26 @@ def run_single(s, c):
     return b, eq, bh, c[st]['time'], c[-1]['time']
 
 
+def trend_states(c, trend):
+    """每一根收盤時, 順勢部位該不該持有: 把每段連續成立的趨勢切出來, 各自從頭算高點與離場"""
+    ok, out, i = rule(c, trend['when']), [False] * len(c), 0
+    while i < len(c):
+        if not ok[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(c) and ok[j]:
+            j += 1
+        closes = [x['close'] for x in c[i:j]]
+        for m in range(len(closes)):
+            top = max(closes[:m + 1])
+            since_top = closes[closes.index(top):m + 1]  # 創高之後 (含) 的收盤: 只要曾跌破門檻就已離場
+            limit = None if trend['trailPct'] is None else top * (1 - trend['trailPct'] / 100)
+            out[i + m] = limit is None or min(since_top) >= limit
+        i = j
+    return out
+
+
 def run_pair(s, ca, cb):
     pair = s['pair']
     src = ca if pair.get('bUsesA') else cb  # B 的條件用哪一檔的 K 線計算
@@ -276,7 +300,9 @@ def run_pair(s, ca, cb):
     fresh = lambda leg, k: sig(leg, 'entry', k) and not (sidx(leg, k) > 0 and legs[leg][2][sidx(leg, k) - 1])
     upto = lambda leg, k: [x['close'] for x in legs[leg][1][max(0, idx(leg, k) - 20):idx(leg, k) + 1]]
     other = {'A': 'B', 'B': 'A'}
-    b, eq, pend = Book(s), [], (False, None)
+    b, eq, pend = Book(s), [], (False, None, None)
+    trend = pair.get('trend')
+    riding = trend_states(cb, trend) if trend else None
     leg_of = {legs['A'][0]: 'A', legs['B'][0]: 'B'}
     n = len(steps)
     st = start_index([ca[i]['time'] for i, _ in steps], s.get('startDate'))
@@ -285,12 +311,13 @@ def run_pair(s, ca, cb):
         if pend[0] and b.pos:
             b.sell(t, bar(leg_of[b.pos['sym']], k)['open'], 'signal')
         if pend[1] and not b.pos:
-            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'], upto(pend[1], k - 1))
-        pend = (False, None)
-        if b.pos:
+            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'], upto(pend[1], k - 1), pend[2])
+        pend = (False, None, None)
+        if b.pos and not b.pos['trend']:
             b.stops(bar(leg_of[b.pos['sym']], k), t)
-        do_exit, enter = False, None
-        if b.pos:
+        do_exit, enter, pct = False, None, None
+        main = b.pos and not b.pos['trend']
+        if main:
             x = leg_of[b.pos['sym']]
             y = other[x]
             switch = fresh(y, k) and not sig(y, 'exit', k)
@@ -300,13 +327,16 @@ def run_pair(s, ca, cb):
             okA = sig('A', 'entry', k) and not sig('A', 'exit', k)
             okB = sig('B', 'entry', k) and not sig('B', 'exit', k)
             enter = 'A' if okA else 'B' if okB else None
+            do_exit = bool(b.pos) and (enter is not None or not riding[steps[k][1]])
+        if trend and enter is None and riding[steps[k][1]] and (do_exit or not b.pos):
+            enter, pct = 'B', trend['pct']
         if s['fillAt'] == 'close':
             if do_exit and b.pos:
                 b.sell(t, bar(leg_of[b.pos['sym']], k)['close'], 'signal')
             if enter and not b.pos:
-                b.buy(legs[enter][0], t, bar(enter, k)['close'], upto(enter, k))
+                b.buy(legs[enter][0], t, bar(enter, k)['close'], upto(enter, k), pct)
         elif k + 1 < n:
-            pend = (do_exit, enter)
+            pend = (do_exit, enter, pct)
         eq.append(b.equity({legs['A'][0]: bar('A', k)['close'], legs['B'][0]: bar('B', k)['close']}))
     if b.pos:
         b.sell(bar('A', n - 1)['time'], bar(leg_of[b.pos['sym']], n - 1)['close'], 'open')

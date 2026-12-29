@@ -11,7 +11,7 @@ export interface Trade {
   exitIdx: number | null; // null = 仍持有中
   exitTime: number | null;
   exitPrice: number; // 未平倉時為最後收盤價
-  exitReason: 'signal' | 'stopLoss' | 'takeProfit' | 'eod' | 'open'; // eod = 當沖收盤平倉
+  exitReason: 'signal' | 'stopLoss' | 'takeProfit' | 'eod' | 'open' | 'trail' | 'switch'; // eod = 當沖收盤平倉, trail = 順勢部位從高點回落, switch = 順勢部位讓位給主訊號
   shares: number;
   costs: number; // 手續費 + 稅
   pnl: number; // 扣除成本後的淨損益
@@ -20,6 +20,7 @@ export interface Trade {
   runUp: number; // 持有期間最大浮盈
   drawdown: number; // 持有期間最大浮虧 (負數)
   symbol?: string; // 雙標的策略: 這筆交易的標的
+  trend?: boolean; // 這筆是「空手時順勢持有」的部位
 }
 
 export interface EquityPoint {

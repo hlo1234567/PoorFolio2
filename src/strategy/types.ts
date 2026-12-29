@@ -44,6 +44,19 @@ export interface PairSettings {
   exitB: RuleGroup;
   /** true = B 的買賣條件也用 A 的 K 線與指標計算 (例如 SOXS 看 SOXL 的均線) */
   bUsesA?: boolean;
+  /** 空手時順勢持有 B (主訊號一出現就讓位) */
+  trend?: TrendHold | null;
+}
+
+/**
+ * 順勢部位: 主策略空手、而且 when 成立時, 用 pct% 的資金持有標的 B.
+ * when 一律用 B 自己的 K 線計算. trailPct: 收盤從這段趨勢的最高收盤價回落超過這個比例就離場,
+ * 之後要等收盤再創這段的新高, 或趨勢結束後重新成立, 才會再進場. 策略的停損 / 停利不套用在這個部位.
+ */
+export interface TrendHold {
+  pct: number;
+  when: RuleGroup;
+  trailPct: number | null;
 }
 
 export interface Strategy {

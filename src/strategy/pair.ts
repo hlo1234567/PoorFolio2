@@ -1,12 +1,29 @@
 import type { Candle } from '../api';
 import type { Series } from '../indicators';
-import { clipToEndDate, computeStats, evalGroup, sharesFor, type BacktestResult, type EquityPoint, type Trade } from './engine';
+import { clipToEndDate, computeStats, evalGroup, sharesFor, sharesForBudget, type BacktestResult, type EquityPoint, type Trade } from './engine';
 import type { Strategy } from './types';
+
+/** 順勢部位每一根收盤時該不該持有 (規則見 TrendHold). 只看趨勢本身, 不受主策略有沒有持股影響 */
+export function trendSignal(when: boolean[], closes: number[], trailPct: number | null): boolean[] {
+  let on = false;
+  let peak: number | null = null; // 這段趨勢的最高收盤價; null = 趨勢不成立
+  return when.map((ok, i) => {
+    if (!ok) {
+      on = false;
+      peak = null;
+    } else if (peak == null || closes[i] > peak) {
+      on = true;
+      peak = closes[i];
+    } else if (trailPct != null && closes[i] < peak * (1 - trailPct / 100)) on = false;
+    return on;
+  });
+}
 
 /**
  * 雙標的反手回測 (只做多, 共用一筆資金, 同時只持有一檔):
  * - 持有 X 時: X 的出場條件成立 → 賣出 X; 另一檔 Y 的買進訊號剛出現 (上一根還不成立) → 賣出 X 並用賣出所得買進 Y (反手)
  * - 空手時: 哪一檔的進場條件成立就買哪一檔 (同一根兩檔都成立時以 A 為優先)
+ * - 空手且沒有買進訊號時: 有設定 pair.trend 就依趨勢用部分資金持有 B; 主訊號出現時先賣掉再照常買進
  * - 停損 / 停利、手續費、交易稅、部位大小沿用策略設定
  * 兩檔只在「都有 K 棒」的時間點交易; 條件各自用自己的完整 K 線計算.
  */
@@ -30,6 +47,9 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
     const cache = src === candlesA ? cacheA : new Map<string, Series>();
     sig[l] = { entry: evalGroup(legs[l].entry, src, cache), exit: evalGroup(legs[l].exit, src, cache) };
   }
+  const trend = pair.trend ?? null;
+  const trendWhen = trend ? evalGroup(trend.when, candlesB, new Map()) : [];
+  const trendOn = trend ? trendSignal(trendWhen, candlesB.map((c) => c.close), trend.trailPct) : [];
   if (!s.entry.conditions.length && !pair.entryB.conditions.length) warnings.push('兩檔都尚未設定進場條件');
 
   // 對齊兩檔共同的時間點
@@ -59,10 +79,12 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const DAY = 86400;
   const taxRate = (dayTrade: boolean) => (dayTrade ? s.dayTradeTaxPct ?? s.taxPct : s.taxPct) / 100;
 
-  interface Pos { leg: Leg; k: number; entryPrice: number; shares: number; entryFee: number; runUp: number; drawdown: number }
+  interface Pos { leg: Leg; trend: boolean; k: number; entryPrice: number; shares: number; entryFee: number; runUp: number; drawdown: number }
   let cash = s.initialCapital;
   let pos: Pos | null = null;
-  let pending: { exit: boolean; enter: Leg | null } = { exit: false, enter: null };
+  type Plan = { exit: Trade['exitReason'] | null; enter: Leg | null; trend: boolean };
+  const nothing: Plan = { exit: null, enter: null, trend: false };
+  let pending = nothing;
   const trades: Trade[] = [];
   const equity: EquityPoint[] = [];
   let barsInMarket = 0;
@@ -71,13 +93,13 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const bhBase = n > startK ? bar(bhLeg, startK).close : 0;
 
   /** sigK = 訊號成立的時間點 */
-  const open = (leg: Leg, k: number, price: number, sigK: number) => {
-    const shares = sharesFor(s, cash, price, legs[leg].candles, at(leg, sigK));
+  const open = (leg: Leg, k: number, price: number, sigK: number, asTrend: boolean) => {
+    const shares = asTrend ? sharesForBudget((cash * Math.min(trend!.pct, 100)) / 100, price, fee, s.minFee) : sharesFor(s, cash, price, legs[leg].candles, at(leg, sigK));
     if (shares <= 0) {
       if (!warnings.includes('資金不足以買進 1 股, 部分訊號被略過')) warnings.push('資金不足以買進 1 股, 部分訊號被略過');
       return;
     }
-    pos = { leg, k, entryPrice: price, shares, entryFee: feeOf(price, shares), runUp: 0, drawdown: 0 };
+    pos = { leg, trend: asTrend, k, entryPrice: price, shares, entryFee: feeOf(price, shares), runUp: 0, drawdown: 0 };
   };
 
   const close = (k: number, price: number, reason: Trade['exitReason']) => {
@@ -107,18 +129,19 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
       bars: k - p.k + (reason === 'open' ? 1 : 0),
       runUp: p.runUp,
       drawdown: p.drawdown,
+      ...(p.trend ? { trend: true } : {}),
     });
     pos = null;
   };
 
   for (let k = startK; k < n; k++) {
     // 1) 上一根收盤的訊號在本根開盤成交: 先賣後買 (反手時用賣出所得買進)
-    if (pending.exit && pos) close(k, bar((pos as Pos).leg, k).open, 'signal');
-    if (pending.enter && !pos) open(pending.enter, k, bar(pending.enter, k).open, k - 1);
-    pending = { exit: false, enter: null };
+    if (pending.exit && pos) close(k, bar((pos as Pos).leg, k).open, pending.exit);
+    if (pending.enter && !pos) open(pending.enter, k, bar(pending.enter, k).open, k - 1, pending.trend);
+    pending = nothing;
 
     // 2) 持有中的那檔: 盤中停損 / 停利 (同一根都觸及時保守假設先停損)
-    if (pos) {
+    if (pos && !(pos as Pos).trend) {
       const p = pos as Pos;
       const b = bar(p.leg, k);
       const sl = s.stopLossPct != null ? p.entryPrice * (1 - s.stopLossPct / 100) : null;
@@ -137,13 +160,14 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
     const want = (l: Leg, kind: 'entry' | 'exit') => sig[l][kind][si(l, k)];
     // 另一檔的買進訊號「剛出現」(這一根成立、上一根不成立); 用條件持續成立來反手會每根來回切換
     const fresh = (l: Leg) => want(l, 'entry') && !(si(l, k) > 0 && sig[l].entry[si(l, k) - 1]);
-    let doExit = false;
+    let doExit: Plan['exit'] = null;
     let enter: Leg | null = null;
-    if (pos) {
-      const x = (pos as Pos).leg;
+    const held = pos as Pos | null;
+    if (held && !held.trend) {
+      const x = held.leg;
       const y = other(x);
       const switchToY = fresh(y) && !want(y, 'exit');
-      if (want(x, 'exit') || switchToY) doExit = true;
+      if (want(x, 'exit') || switchToY) doExit = 'signal';
       if (switchToY) enter = y;
     } else {
       const okA = want('A', 'entry') && !want('A', 'exit');
@@ -151,12 +175,24 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
       if (okA && okB && !warnings.some((w) => w.startsWith('同一根兩檔')))
         warnings.push('同一根兩檔都出現買進訊號時, 以標的 A 為優先');
       enter = okA ? 'A' : okB ? 'B' : null;
+      if (held && enter) doExit = 'switch';
+    }
+    // 順勢部位: 只在主策略沒有持股也沒有要買時才輪到它
+    const ib = steps[k].ib;
+    let asTrend = false;
+    if (trend && !enter) {
+      if (held?.trend) {
+        if (!trendOn[ib]) doExit = trendWhen[ib] ? 'trail' : 'signal';
+      } else if ((!held || doExit) && trendOn[ib]) {
+        enter = 'B';
+        asTrend = true;
+      }
     }
     if (s.fillAt === 'close') {
-      if (doExit && pos) close(k, bar((pos as Pos).leg, k).close, 'signal');
-      if (enter && !pos) open(enter, k, bar(enter, k).close, k);
+      if (doExit && pos) close(k, bar((pos as Pos).leg, k).close, doExit);
+      if (enter && !pos) open(enter, k, bar(enter, k).close, k, asTrend);
     } else if (k + 1 < n) {
-      pending = { exit: doExit, enter };
+      pending = { exit: doExit, enter, trend: asTrend };
     }
 
     if (pos) barsInMarket++;

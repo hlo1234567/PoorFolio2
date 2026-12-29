@@ -117,7 +117,7 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
   );
 }
 
-export const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中' };
+export const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中', trail: '高點回落', switch: '讓位給主訊號' };
 
 export function TradeList({ result, palette, intraday, timezone, timeMode = 'exchange', hoverNo = null, pick = null, onSelect }: { result: BacktestResult; palette: Palette; intraday: boolean; timezone?: string; timeMode?: TimeMode; hoverNo?: number | null; pick?: { no: number; nonce: number } | null; onSelect(time: number, symbol?: string): void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -146,7 +146,7 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
             <tr key={t.no} data-no={t.no} onClick={() => onSelect(t.entryTime, t.symbol)} className={`${t.exitReason === 'open' ? 'open-trade' : ''} ${t.no === markNo ? 'marked' : ''}`}>
               <td>{t.no}</td>
               {showSymbol && <td>{t.symbol}</td>}
-              <td>{t.side === 'long' ? '多' : '空'}</td>
+              <td>{t.trend ? '順勢' : t.side === 'long' ? '多' : '空'}</td>
               <td>{fmtTime(t.entryTime, intraday, timezone, timeMode)}</td>
               <td>{fmtP(t.entryPrice)}</td>
               <td>{t.exitTime == null ? '—' : fmtTime(t.exitTime, intraday, timezone, timeMode)}</td>
