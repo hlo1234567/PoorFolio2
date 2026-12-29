@@ -311,6 +311,11 @@ select.op { color: #ffb74d; font-weight: 600; }
 .save-btn.dirty { background: var(--accent); color: #fff; font-weight: 600; }
 .save-btn.dirty:hover { background: #1e53e5; }
 .btn:disabled { opacity: 0.4; cursor: default; }
+.lamp-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 6px 14px; flex-shrink: 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.lamp-bar b { font-size: 14px; }
+.lamp-bar.green { background: rgba(38, 166, 91, 0.16); }
+.lamp-bar.yellow { background: rgba(255, 193, 7, 0.16); }
+.lamp-bar.red { background: rgba(239, 83, 80, 0.18); }
 .notice { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 6px 14px; max-height: 120px; overflow: auto; flex-shrink: 0; background: rgba(41, 98, 255, 0.14); border-bottom: 1px solid var(--border); font-size: 12px; }
 .export-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 4px; cursor: pointer; }
 .export-item:hover { background: var(--hover); }

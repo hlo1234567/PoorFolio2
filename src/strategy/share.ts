@@ -4,8 +4,8 @@ import { newStrategy, uid } from './presets';
 import { OP_LABEL, PRICE_LABEL, type CompareOp, type Condition, type Operand, type PriceField, type RuleGroup, type Strategy } from './types';
 
 // 策略檔: 匯出成 .json 給別台電腦用. 檔案可能來自別人, 讀進來時每個欄位都重新檢查, 不直接信任內容.
-// 2 = 有用到「空手時順勢持有」. 只有用到的檔案才標成 2, 讓舊版明確拒絕, 而不是默默少掉這個部位
-const FILE_VERSION = 2;
+// 2 = 有用到「空手時順勢持有」, 3 = 有用到紅綠燈. 只有用到的檔案才標成 2 / 3, 讓舊版明確拒絕, 而不是默默少掉這些規則
+const FILE_VERSION = 3;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -77,6 +77,9 @@ export function readStrategy(v: unknown): Strategy {
       ...(isObj(pair.trend) // 沒設定就不寫這個欄位, 內容比對的結果才會跟舊版一致
         ? { trend: { pct: Math.min(num(pair.trend.pct, 30), 100), when: readGroup(pair.trend.when), trailPct: optPct(pair.trend.trailPct) } }
         : {}),
+      ...(isObj(pair.lamp)
+        ? { lamp: { fast: Math.round(num(pair.lamp.fast, 50, 1)), slow: Math.round(num(pair.lamp.slow, 200, 1)), yellowPct: Math.min(num(pair.lamp.yellowPct, 25), 100) } }
+        : {}),
     },
   };
 }
@@ -96,7 +99,7 @@ export function contentKey(s: Strategy): string {
 export const sameStrategy = (a: Strategy, b: Strategy) => a === b || (a.name === b.name && contentKey(a) === contentKey(b));
 
 export function exportStrategies(list: Strategy[]): string {
-  return JSON.stringify({ app: 'poorfolio', type: 'strategies', version: list.some((s) => s.pair?.trend) ? FILE_VERSION : 1, strategies: list }, null, 2);
+  return JSON.stringify({ app: 'poorfolio', type: 'strategies', version: list.some((s) => s.pair?.lamp) ? FILE_VERSION : list.some((s) => s.pair?.trend) ? 2 : 1, strategies: list }, null, 2);
 }
 
 export function exportFileName(list: Strategy[]): string {

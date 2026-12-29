@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { AreaSeries, ColorType, LineSeries, PriceScaleMode, createChart, type IChartApi, type UTCTimestamp } from 'lightweight-charts';
-import type { BacktestResult, Trade } from '../strategy/engine';
+import type { BacktestResult, LampColor, LampNow, Trade } from '../strategy/engine';
+import type { Strategy } from '../strategy/types';
 import type { Palette } from './Chart';
 import { fmtDisplayTime, type TimeMode } from '../time';
 
@@ -89,6 +90,27 @@ function Stat({ label, value, tone, sub }: { label: string; value: string; tone?
   );
 }
 
+const LAMP: Record<LampColor, { icon: string; name: string }> = { green: { icon: '🟢', name: '綠燈' }, yellow: { icon: '🟡', name: '黃燈' }, red: { icon: '🔴', name: '紅燈' } };
+
+/** 目前燈號與該怎麼做 */
+export function LampBar({ now, strategy: s }: { now: LampNow; strategy: Strategy }) {
+  const lamp = s.pair?.lamp;
+  if (!lamp) return null;
+  const { icon, name } = LAMP[now.color];
+  const a = s.pair!.symbolA;
+  const size = s.sizing.mode === 'percent' ? `每次用 ${Math.min(s.sizing.value, 100)}% 資金` : '用設定的部位';
+  const act = now.color === 'red' ? '不買進，有持股就賣出、留現金' : now.color === 'yellow' ? (lamp.yellowPct > 0 ? `買進訊號出現時，每次用 ${lamp.yellowPct}% 資金` : '不買進') : `買進訊號出現時，${size}`;
+  return (
+    <div className={`lamp-bar ${now.color}`}>
+      <b>{icon} {name}</b>
+      <span>{act}</span>
+      <span className="muted">
+        {fmtTime(now.time, false)} {a} 收盤 {fmtP(now.close)}　MA{lamp.fast} {now.fast == null ? '—' : fmtP(now.fast)}　MA{lamp.slow} {now.slow == null ? '—' : fmtP(now.slow)}
+      </span>
+    </div>
+  );
+}
+
 export function Summary({ result, palette }: { result: BacktestResult; palette: Palette }) {
   const s = result.stats;
   const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : null);
@@ -117,7 +139,7 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
   );
 }
 
-export const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中', trail: '高點回落', switch: '讓位給主訊號' };
+export const REASON: Record<Trade['exitReason'], string> = { signal: '訊號', stopLoss: '停損', takeProfit: '停利', eod: '收盤平倉', open: '持有中', trail: '高點回落', switch: '讓位給主訊號', red: '紅燈' };
 
 export function TradeList({ result, palette, intraday, timezone, timeMode = 'exchange', hoverNo = null, pick = null, onSelect }: { result: BacktestResult; palette: Palette; intraday: boolean; timezone?: string; timeMode?: TimeMode; hoverNo?: number | null; pick?: { no: number; nonce: number } | null; onSelect(time: number, symbol?: string): void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -146,7 +168,7 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
             <tr key={t.no} data-no={t.no} onClick={() => onSelect(t.entryTime, t.symbol)} className={`${t.exitReason === 'open' ? 'open-trade' : ''} ${t.no === markNo ? 'marked' : ''}`}>
               <td>{t.no}</td>
               {showSymbol && <td>{t.symbol}</td>}
-              <td>{t.trend ? '順勢' : t.side === 'long' ? '多' : '空'}</td>
+              <td title={t.lamp && `買進訊號當天是${LAMP[t.lamp].name}`}>{t.trend ? '順勢' : t.side === 'long' ? '多' : '空'}{t.lamp && ` ${LAMP[t.lamp].icon}`}</td>
               <td>{fmtTime(t.entryTime, intraday, timezone, timeMode)}</td>
               <td>{fmtP(t.entryPrice)}</td>
               <td>{t.exitTime == null ? '—' : fmtTime(t.exitTime, intraday, timezone, timeMode)}</td>

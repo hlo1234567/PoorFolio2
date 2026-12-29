@@ -357,7 +357,7 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
       });
       if (tr.exitTime != null && have.has(tr.exitTime)) {
         spot(tr.no, true, tr.exitTime, long);
-        const tag = tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : tr.exitReason === 'trail' ? '回落賣' : tr.exitReason === 'switch' ? '讓位' : long ? '賣' : '補';
+        const tag = tr.exitReason === 'stopLoss' ? '停損' : tr.exitReason === 'takeProfit' ? '停利' : tr.exitReason === 'trail' ? '回落賣' : tr.exitReason === 'switch' ? '讓位' : tr.exitReason === 'red' ? '紅燈賣' : long ? '賣' : '補';
         list.push({
           time: t(tr.exitTime),
           position: long ? 'aboveBar' : 'belowBar',

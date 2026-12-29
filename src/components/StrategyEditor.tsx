@@ -249,6 +249,31 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
         )}
         {pair && (
           <>
+            <label className="check" title="每天收盤用 A 的兩條均線判斷燈號, 決定能不能買、用多少資金">
+              <input type="checkbox" checked={!!pair.lamp} onChange={(e) => setPair({ lamp: e.target.checked ? { fast: 50, slow: 200, yellowPct: 25 } : null })} /> 用 {pair.symbolA || 'A'} 的紅綠燈控制部位
+            </label>
+            {pair.lamp && (
+              <>
+                <div className="field-row">
+                  <label className="field">
+                    <span>短均線</span>
+                    <NumInput value={pair.lamp.fast} min={1} width={64} onChange={(v) => setPair({ lamp: { ...pair.lamp!, fast: Math.round(v) } })} />
+                  </label>
+                  <label className="field">
+                    <span>長均線</span>
+                    <NumInput value={pair.lamp.slow} min={1} width={64} onChange={(v) => setPair({ lamp: { ...pair.lamp!, slow: Math.round(v) } })} />
+                  </label>
+                  <label className="field">
+                    <span>黃燈使用資金</span>
+                    <NumInput value={pair.lamp.yellowPct} min={0} step={5} width={64} onChange={(v) => setPair({ lamp: { ...pair.lamp!, yellowPct: Math.min(v, 100) } })} />
+                    <span className="muted">%</span>
+                  </label>
+                </div>
+                <div className="muted">
+                  🟢 短均線在長均線之上：用右邊「每次下單」的部位。🟡 短均線在長均線之下、但收盤站上短均線：改用黃燈資金。🔴 短均線在長均線之下、收盤也低於短均線：不買進，有持股就賣出。
+                </div>
+              </>
+            )}
             <div className="pair-note muted">
               兩檔共用一筆資金、同時只持有一檔 (只做多)。持有其中一檔時，另一檔的買進訊號一出現就先賣出、再用賣出所得反手買進；
               空手時哪一檔的買進條件成立就買哪一檔。條件預設各自用該檔自己的 K 線與指標計算，也可以勾選讓 B 改用 A 的指標。

@@ -1,7 +1,20 @@
 import type { Candle } from '../api';
-import type { Series } from '../indicators';
-import { clipToEndDate, computeStats, evalGroup, sharesFor, sharesForBudget, type BacktestResult, type EquityPoint, type Trade } from './engine';
-import type { Strategy } from './types';
+import { INDICATOR_MAP, type Series } from '../indicators';
+import { clipToEndDate, computeStats, evalGroup, sharesFor, sharesForBudget, type BacktestResult, type EquityPoint, type LampNow, type Trade } from './engine';
+import type { Lamp, Strategy } from './types';
+
+/** 每一根收盤時的燈號 (規則見 Lamp) */
+export function lampStates(lamp: Lamp, c: Candle[]): LampNow[] {
+  const sma = (length: number) => INDICATOR_MAP.sma.compute(c, { length }).ma;
+  const fast = sma(lamp.fast);
+  const slow = sma(lamp.slow);
+  return c.map((x, i) => {
+    const f = fast[i] ?? null;
+    const s = slow[i] ?? null;
+    const color = f == null || s == null ? 'red' : f >= s ? 'green' : x.close >= f ? 'yellow' : 'red';
+    return { color, time: x.time, close: x.close, fast: f, slow: s };
+  });
+}
 
 /** 順勢部位每一根收盤時該不該持有 (規則見 TrendHold). 只看趨勢本身, 不受主策略有沒有持股影響 */
 export function trendSignal(when: boolean[], closes: number[], trailPct: number | null): boolean[] {
@@ -24,6 +37,7 @@ export function trendSignal(when: boolean[], closes: number[], trailPct: number 
  * - 持有 X 時: X 的出場條件成立 → 賣出 X; 另一檔 Y 的買進訊號剛出現 (上一根還不成立) → 賣出 X 並用賣出所得買進 Y (反手)
  * - 空手時: 哪一檔的進場條件成立就買哪一檔 (同一根兩檔都成立時以 A 為優先)
  * - 空手且沒有買進訊號時: 有設定 pair.trend 就依趨勢用部分資金持有 B; 主訊號出現時先賣掉再照常買進
+ * - 有設定 pair.lamp 時: 紅燈不買進且賣出持股, 黃燈改用較小的部位
  * - 停損 / 停利、手續費、交易稅、部位大小沿用策略設定
  * 兩檔只在「都有 K 棒」的時間點交易; 條件各自用自己的完整 K 線計算.
  */
@@ -50,6 +64,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const trend = pair.trend ?? null;
   const trendWhen = trend ? evalGroup(trend.when, candlesB, new Map()) : [];
   const trendOn = trend ? trendSignal(trendWhen, candlesB.map((c) => c.close), trend.trailPct) : [];
+  const lamps = pair.lamp ? lampStates(pair.lamp, candlesA) : null;
   if (!s.entry.conditions.length && !pair.entryB.conditions.length) warnings.push('兩檔都尚未設定進場條件');
 
   // 對齊兩檔共同的時間點
@@ -79,7 +94,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const DAY = 86400;
   const taxRate = (dayTrade: boolean) => (dayTrade ? s.dayTradeTaxPct ?? s.taxPct : s.taxPct) / 100;
 
-  interface Pos { leg: Leg; trend: boolean; k: number; entryPrice: number; shares: number; entryFee: number; runUp: number; drawdown: number }
+  interface Pos { leg: Leg; trend: boolean; k: number; entryPrice: number; shares: number; entryFee: number; runUp: number; drawdown: number; lamp?: LampNow['color'] }
   let cash = s.initialCapital;
   let pos: Pos | null = null;
   type Plan = { exit: Trade['exitReason'] | null; enter: Leg | null; trend: boolean };
@@ -94,12 +109,15 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
 
   /** sigK = 訊號成立的時間點 */
   const open = (leg: Leg, k: number, price: number, sigK: number, asTrend: boolean) => {
-    const shares = asTrend ? sharesForBudget((cash * Math.min(trend!.pct, 100)) / 100, price, fee, s.minFee) : sharesFor(s, cash, price, legs[leg].candles, at(leg, sigK));
+    const lamp = lamps?.[steps[sigK].ia].color;
+    const pct = asTrend ? trend!.pct : lamp === 'yellow' ? pair.lamp!.yellowPct : null;
+    if (pct === 0) return; // 黃燈設 0% = 黃燈也不做
+    const shares = pct != null ? sharesForBudget((cash * Math.min(pct, 100)) / 100, price, fee, s.minFee) : sharesFor(s, cash, price, legs[leg].candles, at(leg, sigK));
     if (shares <= 0) {
       if (!warnings.includes('資金不足以買進 1 股, 部分訊號被略過')) warnings.push('資金不足以買進 1 股, 部分訊號被略過');
       return;
     }
-    pos = { leg, trend: asTrend, k, entryPrice: price, shares, entryFee: feeOf(price, shares), runUp: 0, drawdown: 0 };
+    pos = { leg, trend: asTrend, k, entryPrice: price, shares, entryFee: feeOf(price, shares), runUp: 0, drawdown: 0, lamp };
   };
 
   const close = (k: number, price: number, reason: Trade['exitReason']) => {
@@ -130,6 +148,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
       runUp: p.runUp,
       drawdown: p.drawdown,
       ...(p.trend ? { trend: true } : {}),
+      ...(p.lamp ? { lamp: p.lamp } : {}),
     });
     pos = null;
   };
@@ -188,6 +207,12 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
         asTrend = true;
       }
     }
+    // 紅燈: 不買進; 有持股就賣 (原本就有賣出訊號時照原本的原因記錄)
+    if (lamps?.[steps[k].ia].color === 'red') {
+      enter = null;
+      asTrend = false;
+      if (held && doExit !== 'signal') doExit = 'red';
+    }
     if (s.fillAt === 'close') {
       if (doExit && pos) close(k, bar((pos as Pos).leg, k).close, doExit);
       if (enter && !pos) open(enter, k, bar(enter, k).close, k, asTrend);
@@ -207,5 +232,5 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   if (pos) close(n - 1, bar((pos as Pos).leg, n - 1).close, 'open');
 
   const alignedA = steps.map((x) => candlesA[x.ia]);
-  return { trades, equity, stats: computeStats(s, trades, equity, alignedA, startK, barsInMarket), startIdx: startK, warnings };
+  return { trades, equity, stats: computeStats(s, trades, equity, alignedA, startK, barsInMarket), startIdx: startK, warnings, ...(lamps?.length ? { lamp: lamps[lamps.length - 1] } : {}) };
 }

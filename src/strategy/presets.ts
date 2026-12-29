@@ -531,6 +531,16 @@ export function qqqLow3TrendStrategy(): Strategy {
 }
 const QQQ_LOW3_TREND_NAME = 'QQQ 三日新低 + 空手時順勢 SOXL';
 
+/**
+ * 三日新低 (規則不變) + 紅綠燈: QQQ SMA50 / SMA200 決定部位. 綠燈 50%, 黃燈 25%, 紅燈留現金.
+ * 注意: 燈號是從多種開關中事後挑出的, 作用是在長空頭少賠, 2010 年以後反而會少賺; 先用模擬單追蹤.
+ */
+export function qqqLow3LampStrategy(): Strategy {
+  const s = qqqLow3LowVolStrategy();
+  return { ...s, name: QQQ_LOW3_LAMP_NAME, sizing: { mode: 'percent', value: 50 }, pair: { ...s.pair!, lamp: { fast: 50, slow: 200, yellowPct: 25 } } };
+}
+const QQQ_LOW3_LAMP_NAME = 'QQQ 紅綠燈 + 三日新低買 SOXL';
+
 // 要補給已有存檔使用者的策略. 較舊的旗標曾在策略未加入時就被寫入 (StrictMode / 熱更新), 改用 v2 鍵重新補一次
 const SEEDS: [string, string, () => Strategy][] = [
   ['macdHist', MACD_HIST_NAME, macdHistStrategy],
@@ -558,6 +568,7 @@ const SEEDS: [string, string, () => Strategy][] = [
   ['soxlLowVol', LOWVOL_NAME, soxlLowVolStrategy],
   ['qqqLow3LowVol', QQQ_LOW3_NAME, qqqLow3LowVolStrategy],
   ['qqqLow3Trend', QQQ_LOW3_TREND_NAME, qqqLow3TrendStrategy],
+  ['qqqLow3Lamp', QQQ_LOW3_LAMP_NAME, qqqLow3LampStrategy],
 ];
 const seedFlag = (key: string) => `pf.seeded.v2.${key}`;
 const pendingSeeds = () => {

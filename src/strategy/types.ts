@@ -46,6 +46,20 @@ export interface PairSettings {
   bUsesA?: boolean;
   /** 空手時順勢持有 B (主訊號一出現就讓位) */
   trend?: TrendHold | null;
+  /** 紅綠燈: 依 A 的均線決定能不能做、用多少資金 */
+  lamp?: Lamp | null;
+}
+
+/**
+ * 紅綠燈, 每根收盤用標的 A 的 K 線判斷:
+ * 綠 = 短均線 ≥ 長均線, 用策略原本的部位大小; 黃 = 短均線 < 長均線但收盤 ≥ 短均線, 改用 yellowPct% 的資金;
+ * 紅 = 短均線 < 長均線且收盤 < 短均線, 不買進, 持有中的部位賣出. 均線還算不出來時當作紅燈.
+ * 部位大小在買進時決定, 持有期間由綠轉黃不調整.
+ */
+export interface Lamp {
+  fast: number;
+  slow: number;
+  yellowPct: number;
 }
 
 /**

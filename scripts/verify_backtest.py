@@ -189,14 +189,14 @@ class Book:
             n -= 1
         return n
 
-    def buy(self, sym, t, price, closes, pct=None):
+    def buy(self, sym, t, price, closes, pct=None, trend=False):
         sh = self.size(price, closes) if pct is None else self.affordable(self.cash * pct / 100, price)
         if sh <= 0:
             return
         f = self.fee(price * sh)
         if self.cash - price * sh - f < -1e-9:
             self.overspend.append((t, round(self.cash - price * sh - f, 4)))
-        self.pos = {'sym': sym, 't': t, 'price': price, 'shares': sh, 'fee': f, 'trend': pct is not None}
+        self.pos = {'sym': sym, 't': t, 'price': price, 'shares': sh, 'fee': f, 'trend': trend}
 
     def sell(self, t, price, reason):
         p = self.pos
@@ -286,6 +286,19 @@ def trend_states(c, trend):
     return out
 
 
+def lamp_colors(c, lamp):
+    """每一根收盤的燈號: 直接用收盤價平均, 不經過 PoorFolio 的指標程式"""
+    closes, out = [x['close'] for x in c], []
+    for i, x in enumerate(closes):
+        if i + 1 < max(lamp['fast'], lamp['slow']):
+            out.append('red')
+            continue
+        f = sum(closes[i + 1 - lamp['fast']:i + 1]) / lamp['fast']
+        g = sum(closes[i + 1 - lamp['slow']:i + 1]) / lamp['slow']
+        out.append('green' if f >= g else 'yellow' if x >= f else 'red')
+    return out
+
+
 def run_pair(s, ca, cb):
     pair = s['pair']
     src = ca if pair.get('bUsesA') else cb  # B 的條件用哪一檔的 K 線計算
@@ -300,7 +313,8 @@ def run_pair(s, ca, cb):
     fresh = lambda leg, k: sig(leg, 'entry', k) and not (sidx(leg, k) > 0 and legs[leg][2][sidx(leg, k) - 1])
     upto = lambda leg, k: [x['close'] for x in legs[leg][1][max(0, idx(leg, k) - 20):idx(leg, k) + 1]]
     other = {'A': 'B', 'B': 'A'}
-    b, eq, pend = Book(s), [], (False, None, None)
+    b, eq, pend = Book(s), [], (False, None, None, False)
+    lamps = lamp_colors(ca, pair['lamp']) if pair.get('lamp') else None
     trend = pair.get('trend')
     riding = trend_states(cb, trend) if trend else None
     leg_of = {legs['A'][0]: 'A', legs['B'][0]: 'B'}
@@ -311,11 +325,11 @@ def run_pair(s, ca, cb):
         if pend[0] and b.pos:
             b.sell(t, bar(leg_of[b.pos['sym']], k)['open'], 'signal')
         if pend[1] and not b.pos:
-            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'], upto(pend[1], k - 1), pend[2])
-        pend = (False, None, None)
+            b.buy(legs[pend[1]][0], t, bar(pend[1], k)['open'], upto(pend[1], k - 1), pend[2], pend[3])
+        pend = (False, None, None, False)
         if b.pos and not b.pos['trend']:
             b.stops(bar(leg_of[b.pos['sym']], k), t)
-        do_exit, enter, pct = False, None, None
+        do_exit, enter, pct, ride = False, None, None, False
         main = b.pos and not b.pos['trend']
         if main:
             x = leg_of[b.pos['sym']]
@@ -329,14 +343,19 @@ def run_pair(s, ca, cb):
             enter = 'A' if okA else 'B' if okB else None
             do_exit = bool(b.pos) and (enter is not None or not riding[steps[k][1]])
         if trend and enter is None and riding[steps[k][1]] and (do_exit or not b.pos):
-            enter, pct = 'B', trend['pct']
+            enter, pct, ride = 'B', trend['pct'], True
+        color = lamps[steps[k][0]] if lamps else 'green'
+        if color == 'red':
+            do_exit, enter = bool(b.pos), None
+        elif color == 'yellow' and enter and not ride:
+            pct = pair['lamp']['yellowPct']
         if s['fillAt'] == 'close':
             if do_exit and b.pos:
                 b.sell(t, bar(leg_of[b.pos['sym']], k)['close'], 'signal')
             if enter and not b.pos:
-                b.buy(legs[enter][0], t, bar(enter, k)['close'], upto(enter, k), pct)
+                b.buy(legs[enter][0], t, bar(enter, k)['close'], upto(enter, k), pct, ride)
         elif k + 1 < n:
-            pend = (do_exit, enter, pct)
+            pend = (do_exit, enter, pct, ride)
         eq.append(b.equity({legs['A'][0]: bar('A', k)['close'], legs['B'][0]: bar('B', k)['close']}))
     if b.pos:
         b.sell(bar('A', n - 1)['time'], bar(leg_of[b.pos['sym']], n - 1)['close'], 'open')

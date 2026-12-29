@@ -1,5 +1,5 @@
 import { INDICATOR_MAP, createInstance, type IndicatorInstance } from '../indicators';
-import type { Strategy } from './types';
+import type { Operand, Strategy } from './types';
 
 /** 使用者在「只顯示策略指標」時對圖表做的調整 (每個策略各一份, 不影響策略條件) */
 export interface StrategyView {
@@ -13,7 +13,9 @@ export const EMPTY_VIEW: StrategyView = { tweaks: {}, extra: [] };
 export function strategyIndicators(s: Strategy): IndicatorInstance[] {
   const out: IndicatorInstance[] = [];
   const groups = [s.entry, s.exit, s.pair?.entryB, s.pair?.exitB, s.pair?.trend?.when];
-  for (const o of groups.flatMap((g) => g?.conditions ?? []).flatMap((c) => [c.left, c.right])) {
+  const lamp = s.pair?.lamp;
+  const lampMas = (lamp ? [lamp.fast, lamp.slow] : []).map((length): Operand => ({ kind: 'indicator', defId: 'sma', params: { length }, output: 'ma' }));
+  for (const o of [...groups.flatMap((g) => g?.conditions ?? []).flatMap((c) => [c.left, c.right]), ...lampMas]) {
     const def = o.kind === 'indicator' ? INDICATOR_MAP[o.defId] : undefined;
     if (o.kind !== 'indicator' || !def) continue;
     const params = Object.fromEntries(def.params.map((p) => [p.key, o.params[p.key] ?? p.default]));
