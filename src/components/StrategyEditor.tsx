@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { INDICATORS, INDICATOR_MAP } from '../indicators';
+import { inverseOf, type LogicIssue, type RulePlace } from '../strategy/logic';
 import { cond, ind, price, value } from '../strategy/presets';
 import { OP_LABEL, PRICE_LABEL, type CompareOp, type Condition, type Operand, type PriceField, type RuleGroup, type Strategy } from '../strategy/types';
 
@@ -114,9 +115,9 @@ function OperandEditor({ operand, onChange }: { operand: Operand; onChange(o: Op
   );
 }
 
-function ConditionRow({ c, onChange, onRemove }: { c: Condition; onChange(c: Condition): void; onRemove(): void }) {
+function ConditionRow({ c, bad, onChange, onRemove }: { c: Condition; bad: boolean; onChange(c: Condition): void; onRemove(): void }) {
   return (
-    <div className="cond-row">
+    <div className={`cond-row ${bad ? 'bad' : ''}`}>
       <OperandEditor operand={c.left} onChange={(left) => onChange({ ...c, left })} />
       <select className="op" value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as CompareOp })}>
         {Object.entries(OP_LABEL).map(([k, label]) => (
@@ -129,9 +130,9 @@ function ConditionRow({ c, onChange, onRemove }: { c: Condition; onChange(c: Con
   );
 }
 
-function RuleGroupEditor({ title, hint, group, onChange }: { title: string; hint: string; group: RuleGroup; onChange(g: RuleGroup): void }) {
+function RuleGroupEditor({ title, hint, group, issues, onChange }: { title: string; hint: string; group: RuleGroup; issues: LogicIssue[]; onChange(g: RuleGroup): void }) {
   return (
-    <section className="rule-group">
+    <section className={`rule-group ${issues.some((x) => x.level === 'error') ? 'bad' : ''}`}>
       <div className="rule-head">
         <span className="rule-title">{title}</span>
         <span className="muted">{hint}</span>
@@ -149,10 +150,14 @@ function RuleGroupEditor({ title, hint, group, onChange }: { title: string; hint
           {i > 0 && <div className="logic-tag">{group.logic === 'and' ? '且' : '或'}</div>}
           <ConditionRow
             c={c}
+            bad={issues.some((x) => x.conditionIds.includes(c.id))}
             onChange={(nc) => onChange({ ...group, conditions: group.conditions.map((x) => (x.id === c.id ? nc : x)) })}
             onRemove={() => onChange({ ...group, conditions: group.conditions.filter((x) => x.id !== c.id) })}
           />
         </div>
+      ))}
+      {issues.map((x, i) => (
+        <div key={i} className={x.level === 'error' ? 'logic-error' : 'warn'}>{x.level === 'error' ? '⛔' : '⚠'} {x.message}</div>
       ))}
       <button
         className="add-cond"
@@ -174,13 +179,6 @@ function OptionalPct({ label, v, onChange }: { label: string; v: number | null; 
     </label>
   );
 }
-
-// 常見的正反向槓桿 ETF 配對, 切換到雙標的模式時自動帶入另一檔
-const INVERSE_PAIRS: Record<string, string> = {
-  SOXL: 'SOXS', TQQQ: 'SQQQ', UPRO: 'SPXU', SPXL: 'SPXS', TNA: 'TZA', LABU: 'LABD', FAS: 'FAZ', NUGT: 'DUST', TECL: 'TECS', YINN: 'YANG', NVDL: 'NVDD', TSLL: 'TSLQ',
-};
-const inverseOf = (sym: string) =>
-  INVERSE_PAIRS[sym] ?? Object.keys(INVERSE_PAIRS).find((k) => INVERSE_PAIRS[k] === sym) ?? '';
 
 /** 股票代號輸入: 打字時不觸發, 按 Enter 或離開欄位才套用 (避免每打一個字就重抓資料) */
 function SymbolInput({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -204,11 +202,12 @@ function SymbolInput({ value, onChange }: { value: string; onChange(v: string): 
   );
 }
 
-export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: { strategy: Strategy; onChange(s: Strategy): void; chartSymbol: string }) {
+export default function StrategyEditor({ strategy: s, issues, onChange, chartSymbol }: { strategy: Strategy; issues: LogicIssue[]; onChange(s: Strategy): void; chartSymbol: string }) {
   const set = <K extends keyof Strategy>(k: K, v: Strategy[K]) => onChange({ ...s, [k]: v });
   const sell = s.direction === 'long' ? '賣出' : '回補';
   const buy = s.direction === 'long' ? '買進' : '放空';
   const pair = s.pair ?? null;
+  const at = (place: RulePlace) => issues.filter((x) => x.place === place);
   const setPair = (p: Partial<NonNullable<Strategy['pair']>>) => onChange({ ...s, pair: { ...pair!, ...p } });
   const enablePair = () =>
     onChange({
@@ -243,8 +242,8 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
         </div>
         {!pair && (
           <>
-            <RuleGroupEditor title={`進場 (${buy})`} hint="空手時，K 棒收盤符合條件即進場" group={s.entry} onChange={(g) => set('entry', g)} />
-            <RuleGroupEditor title={`出場 (${sell})`} hint="持有時，K 棒收盤符合條件即出場" group={s.exit} onChange={(g) => set('exit', g)} />
+            <RuleGroupEditor title={`進場 (${buy})`} hint="空手時，K 棒收盤符合條件即進場" group={s.entry} issues={at('entry')} onChange={(g) => set('entry', g)} />
+            <RuleGroupEditor title={`出場 (${sell})`} hint="持有時，K 棒收盤符合條件即出場" group={s.exit} issues={at('exit')} onChange={(g) => set('exit', g)} />
           </>
         )}
         {pair && (
@@ -303,8 +302,8 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
                 <span className="rule-title">標的 A</span>
                 <SymbolInput value={pair.symbolA} onChange={(v) => setPair({ symbolA: v })} />
               </div>
-              <RuleGroupEditor title={`${pair.symbolA || 'A'} 買進`} hint="以 A 的 K 線計算" group={s.entry} onChange={(g) => set('entry', g)} />
-              <RuleGroupEditor title={`${pair.symbolA || 'A'} 賣出`} hint="持有 A 時，條件成立即賣出" group={s.exit} onChange={(g) => set('exit', g)} />
+              <RuleGroupEditor title={`${pair.symbolA || 'A'} 買進`} hint="以 A 的 K 線計算" group={s.entry} issues={at('entry')} onChange={(g) => set('entry', g)} />
+              <RuleGroupEditor title={`${pair.symbolA || 'A'} 賣出`} hint="持有 A 時，條件成立即賣出" group={s.exit} issues={at('exit')} onChange={(g) => set('exit', g)} />
             </div>
             <div className="pair-leg">
               <div className="pair-leg-head">
@@ -314,8 +313,8 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
                   <input type="checkbox" checked={!!pair.bUsesA} onChange={(e) => setPair({ bUsesA: e.target.checked })} /> 用 {pair.symbolA || 'A'} 的指標判斷
                 </label>
               </div>
-              <RuleGroupEditor title={`${pair.symbolB || 'B'} 買進`} hint={pair.bUsesA ? `以 ${pair.symbolA || 'A'} 的 K 線計算` : '以 B 的 K 線計算'} group={pair.entryB} onChange={(g) => setPair({ entryB: g })} />
-              <RuleGroupEditor title={`${pair.symbolB || 'B'} 賣出`} hint="持有 B 時，條件成立即賣出" group={pair.exitB} onChange={(g) => setPair({ exitB: g })} />
+              <RuleGroupEditor title={`${pair.symbolB || 'B'} 買進`} hint={pair.bUsesA ? `以 ${pair.symbolA || 'A'} 的 K 線計算` : '以 B 的 K 線計算'} group={pair.entryB} issues={at('entryB')} onChange={(g) => setPair({ entryB: g })} />
+              <RuleGroupEditor title={`${pair.symbolB || 'B'} 賣出`} hint="持有 B 時，條件成立即賣出" group={pair.exitB} issues={at('exitB')} onChange={(g) => setPair({ exitB: g })} />
               <label className="check" title="沒有買賣訊號、手上空著的時候, 只要趨勢成立就用部分資金持有 B; 主要的買進訊號一出現會先賣掉, 再照常買進">
                 <input
                   type="checkbox"
@@ -328,7 +327,7 @@ export default function StrategyEditor({ strategy: s, onChange, chartSymbol }: {
               </label>
               {pair.trend && (
                 <>
-                  <RuleGroupEditor title="順勢條件" hint={`條件成立期間持有，以 ${pair.symbolB || 'B'} 的 K 線計算`} group={pair.trend.when} onChange={(when) => setPair({ trend: { ...pair.trend!, when } })} />
+                  <RuleGroupEditor title="順勢條件" hint={`條件成立期間持有，以 ${pair.symbolB || 'B'} 的 K 線計算`} group={pair.trend.when} issues={at('trend')} onChange={(when) => setPair({ trend: { ...pair.trend!, when } })} />
                   <div className="field-row">
                     <label className="field">
                       <span>使用資金</span>

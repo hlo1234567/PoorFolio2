@@ -9,6 +9,7 @@ import { createInstance, type IndicatorInstance } from './indicators';
 import { runBacktest, type BacktestResult, type Trade } from './strategy/engine';
 import { EMPTY_VIEW, applyView, editInView, removeFromView, strategyIndicators, toggleInView, type StrategyView } from './strategy/chartIndicators';
 import { runPairBacktest } from './strategy/pair';
+import { checkStrategy } from './strategy/logic';
 import { localZoneName, type TimeMode } from './time';
 import { cleanupStrategies, markSeeded, missingBuiltins, newStrategy, newestSeedId, presetStrategies, seedStrategies, uid } from './strategy/presets';
 import { contentKey, exportFileName, exportStrategies, mergeStrategies, parseStrategyFile, sameStrategy } from './strategy/share';
@@ -50,6 +51,13 @@ function defaultIndicators() {
   return list;
 }
 
+/** 匯入的策略裡, 條件不合理的要說清楚 (照樣加入清單才能修, 但修好之前不會回測) */
+const flawed = (list: Strategy[]) =>
+  list.flatMap((s) => {
+    const n = checkStrategy(s).filter((x) => x.level === 'error').length;
+    return n ? [`⛔「${s.name}」有 ${n} 個不合理的條件，修正之前不會回測`] : [];
+  });
+
 export default function App() {
   const [symbol, setSymbol] = useState<string>(() => load('pf.symbol', '2330.TW'));
   const [tf, setTf] = useState<Timeframe>(() => load('pf.tf', '1D'));
@@ -78,6 +86,9 @@ export default function App() {
   const saved = strategies.find((x) => x.id === activeId) ?? strategies[0] ?? null;
   const active = saved && (drafts[saved.id] ?? saved);
   const dirtyIds = useMemo(() => new Set(strategies.filter((x) => drafts[x.id] && !sameStrategy(drafts[x.id], x)).map((x) => x.id)), [strategies, drafts]);
+  // 條件邏輯檢查: 有 error 就不回測、也不能儲存, 免得拿到看似正常的數字
+  const issues = useMemo(() => (active ? checkStrategy(active) : []), [active]);
+  const blocked = issues.some((x) => x.level === 'error');
   // 圖表指標: 預設跟著目前策略走; 關掉後回到使用者自己的清單 (indicators), 兩者互不影響
   const [followStrategy, setFollowStrategy] = useState<boolean>(() => load('pf.followStrategy', true));
   const [views, setViews] = useState<Record<string, StrategyView>>(() => load('pf.strategyViews', {}));
@@ -142,6 +153,7 @@ export default function App() {
       if (affected) result.warnings.push(`有 ${affected} 筆交易的持有期間含資料異常日 (K 線圖左上角 ⚠ 可查看), 損益可能失真`);
     };
     if (!active) return { result: null, error: null };
+    if (blocked) return { result: null, error: '買賣條件不合理, 所以沒有回測。請到「策略設定」修正標示的條件' };
     try {
       if (active.pair) {
         if (!pairData || pairData.key !== pairKey) return { result: null, error: null };
@@ -159,7 +171,7 @@ export default function App() {
     } catch (e) {
       return { result: null, error: (e as Error).message };
     }
-  }, [active, data, pairData, pairKey]);
+  }, [active, blocked, data, pairData, pairKey]);
 
   // 雙標的策略: K 線圖只標示目前這檔的交易
   const chartTrades = useMemo(() => {
@@ -186,8 +198,13 @@ export default function App() {
 
   const updateStrategy = useCallback((st: Strategy) => setDrafts((d) => ({ ...d, [st.id]: st })), []);
   const dropDraft = (id: string) => setDrafts(({ [id]: _, ...rest }) => rest);
+  /** 條件不合理時擋下儲存並說明原因 */
+  const rejected = () => {
+    if (blocked) alert(`沒有儲存，因為買賣條件不合理：\n\n${issues.filter((x) => x.level === 'error').map((x) => '• ' + x.message).join('\n')}\n\n請先修正再儲存。`);
+    return blocked;
+  };
   const saveStrategy = () => {
-    if (!active) return;
+    if (!active || rejected()) return;
     setStrategies((list) => list.map((x) => (x.id === active.id ? active : x)));
     dropDraft(active.id);
   };
@@ -196,7 +213,7 @@ export default function App() {
   };
   /** 修改存成新策略, 原本的策略維持上次儲存的內容 */
   const saveAsNew = () => {
-    if (!active || !saved) return;
+    if (!active || !saved || rejected()) return;
     const name = prompt('新策略的名稱', active.name === saved.name ? `${saved.name} (修改版)` : active.name)?.trim();
     if (!name) return;
     const st: Strategy = { ...structuredClone(active), id: uid(), name };
@@ -240,6 +257,7 @@ export default function App() {
       const { added, skipped } = importStrategies(incoming);
       setNotice([
         ...(added.length ? [`已匯入 ${added.length} 個策略: ${added.map((x) => x.name).join('、')}`] : []),
+        ...flawed(added),
         ...(skipped.length ? [`略過 ${skipped.length} 個 (清單裡已有相同內容): ${skipped.join('、')}`] : []),
         ...errors,
       ]);
@@ -267,7 +285,7 @@ export default function App() {
         }
         const { added } = importStrategies(fresh);
         if (fresh.length) save('pf.sharedSeen', [...seen, ...fresh.map((x) => x.name + contentKey(x))]);
-        const lines = [...(added.length ? [`已從 strategies 資料夾加入 ${added.length} 個策略: ${added.map((x) => x.name).join('、')}`] : []), ...errors];
+        const lines = [...(added.length ? [`已從 strategies 資料夾加入 ${added.length} 個策略: ${added.map((x) => x.name).join('、')}`] : []), ...flawed(added), ...errors];
         if (lines.length) setNotice(lines);
       })
       .catch(() => {
@@ -499,6 +517,7 @@ export default function App() {
           onSelect={setActiveId}
           onChange={updateStrategy}
           draft={active}
+          issues={issues}
           dirtyIds={dirtyIds}
           onSave={saveStrategy}
           onSaveAs={saveAsNew}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BacktestResult } from '../strategy/engine';
+import type { LogicIssue } from '../strategy/logic';
 import type { Strategy } from '../strategy/types';
 import type { TimeMode } from '../time';
 import { fmtSigned, LampBar, Summary, TradeList, WaveBar } from './BacktestReport';
@@ -23,6 +24,7 @@ interface Props {
   onSelect(id: string): void;
   onChange(s: Strategy): void;
   draft: Strategy | null; // 目前策略 (含還沒儲存的修改)
+  issues: LogicIssue[]; // 目前策略的條件邏輯問題
   dirtyIds: Set<string>;
   onSave(): void;
   onSaveAs(): void;
@@ -51,6 +53,7 @@ export default function StrategyPanel(p: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const active = p.draft;
   const dirty = !!active && p.dirtyIds.has(active.id);
+  const errors = p.issues.filter((x) => x.level === 'error');
   const fileRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<{ y: number; h: number } | null>(null);
 
@@ -89,7 +92,7 @@ export default function StrategyPanel(p: Props) {
             <option key={x.id} value={x.id}>{p.dirtyIds.has(x.id) ? '● ' : ''}{x.name || '(未命名)'}</option>
           ))}
         </select>
-        <button className={`tool-btn save-btn ${dirty ? 'dirty' : ''}`} title={dirty ? '把修改存進這個策略' : '沒有需要儲存的修改'} onClick={p.onSave} disabled={!dirty}>儲存</button>
+        <button className={`tool-btn save-btn ${dirty ? 'dirty' : ''}`} title={!dirty ? '沒有需要儲存的修改' : errors.length ? '條件不合理，修正後才能儲存' : '把修改存進這個策略'} onClick={p.onSave} disabled={!dirty}>儲存</button>
         <button className="tool-btn" title="把修改存成另一個新策略，原本的策略不變" onClick={p.onSaveAs} disabled={!dirty}>另存新策略</button>
         <button className="tool-btn" title="放棄修改，回到上次儲存的內容" onClick={p.onDiscard} disabled={!dirty}>放棄修改</button>
         <div className="divider" />
@@ -144,6 +147,12 @@ export default function StrategyPanel(p: Props) {
         <button className="icon-btn" title={collapsed ? '展開' : '收合'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '▴' : '▾'}</button>
       </div>
 
+      {p.issues.length > 0 && (
+        <div className={`logic-bar ${errors.length ? 'error' : ''}`} role="alert">
+          <b>{errors.length ? '⛔ 條件不合理，不能儲存，也不會回測' : '⚠ 條件可能不是你要的'}</b>
+          {p.issues.map((x, i) => <div key={i}>{x.level === 'error' ? '•' : '⚠'} {x.message}</div>)}
+        </div>
+      )}
       {active && p.result?.lamp && <LampBar now={p.result.lamp} strategy={active} />}
       {active && p.result?.wave && <WaveBar now={p.result.wave} strategy={active} />}
       {p.notice && (
@@ -155,7 +164,7 @@ export default function StrategyPanel(p: Props) {
       {!collapsed && (
         <div className="panel-body">
           {!active && <div className="muted empty-rule">按「＋ 新增」建立第一個策略</div>}
-          {active && tab === 'edit' && <StrategyEditor strategy={active} onChange={p.onChange} chartSymbol={p.chartSymbol} />}
+          {active && tab === 'edit' && <StrategyEditor strategy={active} issues={p.issues} onChange={p.onChange} chartSymbol={p.chartSymbol} />}
           {active && tab !== 'edit' && p.error && <div className="warn">⚠ {p.error}</div>}
           {active && tab === 'summary' && p.result && <Summary result={p.result} palette={p.palette} />}
           {active && tab === 'trades' && p.result && <TradeList result={p.result} palette={p.palette} intraday={p.intraday} timezone={p.timezone} timeMode={p.timeMode} hoverNo={p.hoverTrade} pick={p.pickTrade} onSelect={p.onJump} />}

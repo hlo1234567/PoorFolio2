@@ -260,6 +260,11 @@ input.text { min-width: 0; }
 .rule-title { font-weight: 700; }
 .rule-head .muted { font-size: 12px; }
 .cond-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+.cond-row.bad { padding: 4px 6px; border-radius: 6px; background: rgba(239, 83, 80, 0.16); }
+.rule-group.bad { border-color: #ef5350; }
+.logic-error { color: #ff8a80; font-size: 12px; margin-top: 6px; }
+.logic-bar { padding: 6px 14px; max-height: 120px; overflow: auto; flex-shrink: 0; font-size: 12px; line-height: 1.6; background: rgba(255, 152, 0, 0.14); border-bottom: 1px solid var(--border); }
+.logic-bar.error { background: rgba(239, 83, 80, 0.2); }
 .operand { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 3px; border-radius: 6px; background: var(--bg); }
 .param { display: inline-flex; align-items: center; gap: 3px; }
 .param-label { color: var(--muted); font-size: 11px; }
