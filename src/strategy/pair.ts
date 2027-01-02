@@ -86,7 +86,7 @@ export function runPairBacktest(s: Strategy, allA: Candle[], allB: Candle[]): Ba
   const trendOn = trend ? trendSignal(trendWhen, candlesB.map((c) => c.close), trend.trailPct) : [];
   const lamps = pair.lamp ? lampStates(pair.lamp, candlesA) : null;
   const wave = pair.wave ?? null;
-  if (!s.entry.conditions.length && !pair.entryB.conditions.length && !wave) warnings.push('兩檔都尚未設定進場條件');
+  if (!s.entry.conditions.length && !pair.entryB.conditions.length && !wave) warnings.push('兩檔都尚未設定買進條件');
 
   // 對齊兩檔共同的時間點
   const idxB = new Map(candlesB.map((c, i) => [c.time, i]));

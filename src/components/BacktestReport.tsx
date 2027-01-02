@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AreaSeries, ColorType, LineSeries, PriceScaleMode, createChart, type IChartApi, type UTCTimestamp } from 'lightweight-charts';
-import type { BacktestResult, LampColor, LampNow, Trade, WaveNow } from '../strategy/engine';
+import { tradeLedger, type BacktestResult, type LampColor, type LampNow, type Trade, type WaveNow } from '../strategy/engine';
 import type { Strategy } from '../strategy/types';
 import type { Palette } from './Chart';
 import { fmtDisplayTime, type TimeMode } from '../time';
@@ -50,7 +50,7 @@ function EquityChart({ result, palette }: { result: BacktestResult; palette: Pal
       lineWidth: 2,
       priceLineVisible: false,
       priceFormat: fmt,
-      title: '策略權益',
+      title: '策略總資產',
     });
     strat.setData(eq.map((e) => ({ time: t(e.time), value: e.equity })));
 
@@ -98,7 +98,7 @@ export function LampBar({ now, strategy: s }: { now: LampNow; strategy: Strategy
   if (!lamp) return null;
   const { icon, name } = LAMP[now.color];
   const a = s.pair!.symbolA;
-  const size = s.sizing.mode === 'percent' ? `每次用 ${Math.min(s.sizing.value, 100)}% 資金` : '用設定的部位';
+  const size = s.sizing.mode === 'percent' ? `每次用 ${Math.min(s.sizing.value, 100)}% 資金` : '用設定的資金';
   const act = now.color === 'red' ? '不買進，有持股就賣出、留現金' : now.color === 'yellow' ? (lamp.yellowPct > 0 ? `買進訊號出現時，每次用 ${lamp.yellowPct}% 資金` : '不買進') : `買進訊號出現時，${size}`;
   return (
     <div className={`lamp-bar ${now.color}`}>
@@ -118,20 +118,20 @@ export function WaveBar({ now, strategy: s }: { now: WaveNow; strategy: Strategy
   const { symbolA: a, symbolB: b } = s.pair!;
   const price = now.level == null ? '' : fmtP(now.level);
   const act = {
-    hold: `用 ${w.pct}% 資金持有 ${b}，收盤跌破 ${price} 就賣出`,
-    wait: `空手，等 ${b} 收盤到 ${price} 以上 (${w.reentry} 日新高) 才買回`,
-    red: '紅燈，空手',
-    off: `空手，${a} 沒有高於 ${w.lookback} 個交易日前`,
+    hold: `目前用 ${w.pct}% 資金長抱 ${b}，收盤跌破 ${price} 就賣出`,
+    wait: `已賣出，等 ${b} 收盤到 ${price} 以上 (創 ${w.reentry} 根 K 棒新高) 才買回`,
+    red: '紅燈，目前不持有',
+    off: `目前不持有，因為 ${a} 收盤價沒有高於 ${w.lookback} 根 K 棒之前`,
   }[now.state];
   return (
     <div className={`lamp-bar ${now.state === 'hold' ? 'green' : ''}`}>
-      <b>🌊 大波段</b>
+      <b title={`主要買賣之外，另外撥一部分資金長抱 ${b}；規則在策略設定裡`}>🌊 大波段</b>
       <span>{act}</span>
     </div>
   );
 }
 
-export function Summary({ result, palette }: { result: BacktestResult; palette: Palette }) {
+export function Summary({ result, palette, hold }: { result: BacktestResult; palette: Palette; hold: string }) {
   const s = result.stats;
   const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : null);
   return (
@@ -139,8 +139,8 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
       {result.warnings.length > 0 && <div className="warn">⚠ {result.warnings.join('；')}</div>}
       <div className="stat-grid">
         <Stat label="淨利" value={fmtSigned(s.netProfit)} tone={tone(s.netProfit)} sub={fmtPct(s.netProfitPct)} />
-        <Stat label="期末權益" value={fmtMoney(s.finalEquity)} sub={`初始 ${fmtMoney(s.initialCapital)}`} />
-        <Stat label="買進持有報酬" value={fmtPct(s.buyHoldPct)} tone={tone(s.buyHoldPct)} sub={`策略 ${s.netProfitPct >= s.buyHoldPct ? '勝過' : '落後'}大盤持有`} />
+        <Stat label="期末總資產" value={fmtMoney(s.finalEquity)} sub={`初始 ${fmtMoney(s.initialCapital)}`} />
+        <Stat label={`買進持有 ${hold}`} value={fmtPct(s.buyHoldPct)} tone={tone(s.buyHoldPct)} sub={`策略 ${s.netProfitPct >= s.buyHoldPct ? '勝過' : '落後'}買進持有 ${hold}`} />
         <Stat label="年化報酬" value={fmtPct(s.cagr)} tone={s.cagr == null ? null : tone(s.cagr)} />
         <Stat label="最大回撤 (已實現)" value={fmtPct(-s.maxDrawdownRealizedPct)} tone={s.maxDrawdownRealizedPct > 0 ? 'down' : null} sub={`${fmtMoney(-s.maxDrawdownRealized)}，只看平倉後的資金`} />
         <Stat label="最大回撤 (含未實現)" value={fmtPct(-s.maxDrawdownPct)} tone={s.maxDrawdownPct > 0 ? 'down' : null} sub={`${fmtMoney(-s.maxDrawdown)}，持股以每日收盤價計`} />
@@ -151,7 +151,7 @@ export function Summary({ result, palette }: { result: BacktestResult; palette: 
         <Stat label="賺賠比" value={fmtNum(s.payoffRatio)} sub={`均賺 ${fmtMoney(s.avgWin)} / 均賠 ${fmtMoney(s.avgLoss)}`} />
         <Stat label="最大單筆獲利 / 虧損" value={`${fmtSigned(s.largestWin)} / ${fmtSigned(s.largestLoss)}`} />
         <Stat label="最大連續虧損" value={`${s.maxConsecLosses} 筆`} />
-        <Stat label="平均持有" value={`${s.avgBars.toFixed(1)} 根 K 棒`} sub={`持倉時間 ${s.exposurePct.toFixed(1)}%`} />
+        <Stat label="平均持有" value={`${s.avgBars.toFixed(1)} 根 K 棒`} sub={`持有時間占 ${s.exposurePct.toFixed(1)}%`} />
         <Stat label="總交易成本" value={fmtMoney(s.totalCosts)} sub="手續費 + 交易稅" />
       </div>
       <EquityChart result={result} palette={palette} />
@@ -172,20 +172,21 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
     const row = markNo == null ? null : wrap?.querySelector<HTMLElement>(`tr[data-no="${markNo}"]`);
     if (wrap && row) wrap.scrollTop = row.offsetTop - (wrap.clientHeight - row.offsetHeight) / 2;
   }, [markNo, pick?.nonce]);
+  // 放空的第一腳是賣出, 有放空交易時不能寫成買進 / 賣出
+  const [buy, sell] = result.trades.some((t) => t.side === 'short') ? ['進場', '出場'] : ['買進', '賣出'];
   const showSymbol = result.trades.some((t) => t.symbol);
   const color = (v: number) => (v > 0 ? palette.up : v < 0 ? palette.down : undefined);
-  // 累計損益照賣出順序加總 (大波段會跟其他交易重疊, 買進順序不等於賣出順序)
-  let sum = 0;
-  const cumOf = new Map([...result.trades].sort((a, b) => (a.exitTime ?? Infinity) - (b.exitTime ?? Infinity) || a.no - b.no).map((t) => [t.no, (sum += t.pnl)]));
-  const rows = result.trades.map((t) => ({ t, cum: cumOf.get(t.no)! }));
+  const { initialCapital } = result.stats;
+  const ledger = tradeLedger(result.trades, initialCapital);
+  const rows = result.trades.map((t) => ({ t, cum: ledger.get(t.no)! }));
   if (rows.length === 0) return <div className="muted empty-rule">此區間沒有任何交易</div>;
   return (
     <div className="trade-table-wrap" ref={wrapRef}>
       <table className="trade-table">
         <thead>
           <tr>
-            <th>#</th>{showSymbol && <th>標的</th>}<th>方向</th><th>進場時間</th><th>進場價</th><th>出場時間</th><th>出場價</th><th>原因</th>
-            <th>股數</th><th>損益</th><th>報酬率</th><th>累計損益</th><th>最大浮盈</th><th>最大浮虧</th><th>K 棒數</th>
+            <th>#</th>{showSymbol && <th>股票</th>}<th>方向</th><th>{buy}時間</th><th>{buy}價</th><th>{sell}時間</th><th>{sell}價</th><th>原因</th>
+            <th>股數</th><th>損益</th><th>報酬率</th><th title={`起始資金 ${fmtMoney(initialCapital)}，加上到這筆為止的所有損益 (已扣手續費與稅)`}>累計資產</th><th title="累計資產比起始資金多 (或少) 了百分之幾">累計報酬率</th><th>最大浮盈</th><th>最大浮虧</th><th>K 棒數</th>
           </tr>
         </thead>
         <tbody>
@@ -202,7 +203,8 @@ export function TradeList({ result, palette, intraday, timezone, timeMode = 'exc
               <td>{t.shares.toLocaleString()}</td>
               <td style={{ color: color(t.pnl) }}>{fmtSigned(t.pnl)}</td>
               <td style={{ color: color(t.pnl) }}>{fmtPct(t.pnlPct)}</td>
-              <td style={{ color: color(cum) }}>{fmtSigned(cum)}</td>
+              <td style={{ color: color(cum.pct) }}>{fmtMoney(cum.assets)}</td>
+              <td style={{ color: color(cum.pct) }}>{fmtPct(cum.pct)}</td>
               <td>{fmtSigned(t.runUp)}</td>
               <td>{fmtSigned(t.drawdown)}</td>
               <td>{t.bars}</td>

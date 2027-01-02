@@ -151,6 +151,16 @@ export function evalGroup(g: RuleGroup, c: Candle[], cache: Map<string, Series>)
 // ---------- 回測主程式 ----------
 
 /**
+ * 每筆交易結束後的累計資產 (起始資金 + 到這筆為止的淨損益) 與相對起始資金的累計報酬率, 以交易編號查詢.
+ * 照賣出順序累加, 持有中的排最後: 大波段會跟其他交易重疊, 買進順序不等於賣出順序.
+ */
+export function tradeLedger(trades: Trade[], initialCapital: number): Map<number, { assets: number; pct: number }> {
+  let assets = initialCapital;
+  const sorted = [...trades].sort((a, b) => (a.exitTime ?? Infinity) - (b.exitTime ?? Infinity) || a.no - b.no);
+  return new Map(sorted.map((t) => [t.no, { assets: (assets += t.pnl), pct: (assets / initialCapital - 1) * 100 }]));
+}
+
+/**
  * 在預算內最多能買幾股: 股價 x 股數 + 手續費 (含最低手續費) 不可超過預算.
  * 只用費率估算會在小額交易時超支 (例: 本金 1 萬買低價股, 最低手續費 20 元讓現金變成負數).
  */
@@ -214,9 +224,9 @@ export function runBacktest(strategy: Strategy, allCandles: Candle[]): BacktestR
   const cache = new Map<string, Series>();
   const entrySig = evalGroup(s.entry, candles, cache);
   const exitSig = evalGroup(s.exit, candles, cache);
-  if (s.entry.conditions.length === 0) warnings.push('尚未設定進場條件');
+  if (s.entry.conditions.length === 0) warnings.push(`尚未設定${s.direction === 'long' ? '買進' : '放空'}條件`);
   if (s.exit.conditions.length === 0 && s.stopLossPct == null && s.takeProfitPct == null)
-    warnings.push('沒有出場條件、停損或停利, 進場後會一直持有到最後');
+    warnings.push(`沒有${s.direction === 'long' ? '賣出' : '回補'}條件、停損或停利, 會一直持有到最後`);
 
   const dir = s.direction === 'long' ? 1 : -1;
   const fee = s.feePct / 100;

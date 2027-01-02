@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { INDICATORS, INDICATOR_MAP } from '../indicators';
 import { inverseOf, type LogicIssue, type RulePlace } from '../strategy/logic';
+import { pairRoles } from '../strategy/roles';
 import { cond, ind, price, value } from '../strategy/presets';
-import { OP_LABEL, PRICE_LABEL, type CompareOp, type Condition, type Operand, type PriceField, type RuleGroup, type Strategy } from '../strategy/types';
+import SymbolInput from './SymbolInput';
+import { OP_LABEL, PRICE_LABEL, type CompareOp, type Condition, type Operand, type PriceField, type RuleGroup, type Strategy, type Wave } from '../strategy/types';
 
 /** 數字輸入框: 打字過程中保留原字串, 合法時才回傳 */
 export function NumInput({
@@ -180,25 +182,27 @@ function OptionalPct({ label, v, onChange }: { label: string; v: number | null; 
   );
 }
 
-/** 股票代號輸入: 打字時不觸發, 按 Enter 或離開欄位才套用 (避免每打一個字就重抓資料) */
-function SymbolInput({ value, onChange }: { value: string; onChange(v: string): void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const commit = () => {
-    const v = text.trim().toUpperCase();
-    if (v && v !== value) onChange(v);
-    else setText(value);
-  };
+/** 大波段: 主要買賣之外, 另外撥一部分資金長抱 B. 用句子把規則寫清楚, 數字可以直接改 */
+function WaveEditor({ pair, wave: w, onChange }: { pair: NonNullable<Strategy['pair']>; wave: Wave; onChange(w: Wave | null): void }) {
+  const a = pair.symbolA || 'A';
+  const b = pair.symbolB || 'B';
+  const num = (key: keyof Wave, max: number) => <NumInput value={w[key]} min={1} width={60} onChange={(v) => onChange({ ...w, [key]: Math.min(Math.round(v), max) })} />;
   return (
-    <input
-      className="text symbol-input"
-      value={text}
-      placeholder="代號, 例如 SOXL"
-      spellCheck={false}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === 'Enter' && commit()}
-    />
+    <section className="rule-group wave-rules">
+      <div className="rule-head">
+        <span className="rule-title">大波段：另外撥一部分資金長抱 {b}</span>
+        <span className="spacer" />
+        <button className="link-btn" title="拿掉後只剩主要的買賣；儲存之前都可以用「放棄修改」復原" onClick={() => onChange(null)}>移除大波段</button>
+      </div>
+      <div className="muted">目的是大漲時抱得住，不會被短線訊號洗出去。和下面的買賣條件分開計算，兩邊可以同時持有 {b}。</div>
+      <ol>
+        <li>資金：用總資產的 {num('pct', 100)} %，現金不夠就用剩下的</li>
+        <li>買進：{a} 收盤價高於 {num('lookback', 2000)} 根 K 棒之前 (日線 252 根約一年){pair.lamp && '，而且不是紅燈'}</li>
+        <li>賣出：{b} 收盤價從最高點回落 {num('trailPct', 100)} %，或第 2 點不再成立</li>
+        <li>回落賣出後，{b} 收盤價創 {num('reentry', 2000)} 根 K 棒新高才再買回</li>
+      </ol>
+      <div className="muted">右邊的停損、停利不會用在這部分。圖上的買賣點以「波段買」「波段賣」標示。</div>
+    </section>
   );
 }
 
@@ -221,6 +225,7 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
       },
     });
 
+  const roles = pairRoles(s);
   return (
     <div className="strategy-editor">
       <div className="editor-rules">
@@ -229,9 +234,9 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
             <span>策略名稱</span>
             <input className="text" value={s.name} onChange={(e) => set('name', e.target.value)} />
           </label>
-          <div className="seg" title="雙標的反手: 例如 SOXL 賣出後改買 SOXS; 兩檔共用一筆資金、同時只持有一檔">
-            <button className={!pair ? 'on' : ''} onClick={() => set('pair', null)}>單一標的</button>
-            <button className={pair ? 'on' : ''} onClick={() => !pair && enablePair()}>雙標的反手</button>
+          <div className="seg" title="一檔: 看哪檔就買賣哪檔。兩檔: 用一檔看訊號、買賣另一檔，或兩檔輪流買賣 (共用一筆資金、同時只持有一檔)">
+            <button className={!pair ? 'on' : ''} onClick={() => set('pair', null)}>一檔股票</button>
+            <button className={pair ? 'on' : ''} onClick={() => !pair && enablePair()}>兩檔股票</button>
           </div>
           {!pair && (
             <div className="seg">
@@ -242,14 +247,14 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
         </div>
         {!pair && (
           <>
-            <RuleGroupEditor title={`進場 (${buy})`} hint="空手時，K 棒收盤符合條件即進場" group={s.entry} issues={at('entry')} onChange={(g) => set('entry', g)} />
-            <RuleGroupEditor title={`出場 (${sell})`} hint="持有時，K 棒收盤符合條件即出場" group={s.exit} issues={at('exit')} onChange={(g) => set('exit', g)} />
+            <RuleGroupEditor title={`${buy}條件`} hint={`空手時，K 棒收盤符合條件就${buy}`} group={s.entry} issues={at('entry')} onChange={(g) => set('entry', g)} />
+            <RuleGroupEditor title={`${sell}條件`} hint={`持有時，K 棒收盤符合條件就${sell}`} group={s.exit} issues={at('exit')} onChange={(g) => set('exit', g)} />
           </>
         )}
         {pair && (
           <>
             <label className="check" title="每天收盤用 A 的兩條均線判斷燈號, 決定能不能買、用多少資金">
-              <input type="checkbox" checked={!!pair.lamp} onChange={(e) => setPair({ lamp: e.target.checked ? { fast: 50, slow: 200, yellowPct: 25 } : null })} /> 用 {pair.symbolA || 'A'} 的紅綠燈控制部位
+              <input type="checkbox" checked={!!pair.lamp} onChange={(e) => setPair({ lamp: e.target.checked ? { fast: 50, slow: 200, yellowPct: 25 } : null })} /> 用 {pair.symbolA || 'A'} 的紅綠燈控制買進資金
             </label>
             {pair.lamp && (
               <>
@@ -269,31 +274,14 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
                   </label>
                 </div>
                 <div className="muted">
-                  🟢 短均線在長均線之上：用右邊「每次下單」的部位。🟡 短均線在長均線之下、但收盤站上短均線：改用黃燈資金。🔴 短均線在長均線之下、收盤也低於短均線：不買進，有持股就賣出。
+                  🟢 短均線在長均線之上：用右邊「每次下單」的資金。🟡 短均線在長均線之下、但收盤站上短均線：改用黃燈資金。🔴 短均線在長均線之下、收盤也低於短均線：不買進，有持股就賣出。
                 </div>
               </>
             )}
-            <label className="check" title="跟上面的買賣各自獨立: 用閒置的現金抓大波段, 可以跟主策略同時持有">
-              <input type="checkbox" checked={!!pair.wave} onChange={(e) => setPair({ wave: e.target.checked ? { pct: 30, lookback: 252, trailPct: 30, reentry: 100 } : null })} /> 另外用閒置現金做 {pair.symbolB || 'B'} 大波段
-            </label>
-            {pair.wave && (
-              <>
-                <div className="field-row">
-                  {([['pct', '使用資金', '%', 100], ['lookback', `${pair.symbolA || 'A'} 高於`, '根之前', 2000], ['trailPct', '高點回落', '% 賣出', 100], ['reentry', '創', '根新高買回', 2000]] as const).map(([key, label, unit, max]) => (
-                    <label className="field" key={key}>
-                      <span>{label}</span>
-                      <NumInput value={pair.wave![key]} min={1} width={60} onChange={(v) => setPair({ wave: { ...pair.wave!, [key]: Math.min(Math.round(v), max) } })} />
-                      <span className="muted">{unit}</span>
-                    </label>
-                  ))}
-                </div>
-                <div className="muted">
-                  {pair.symbolA || 'A'} 收盤高於設定的天數之前、而且不是紅燈時持有；條件不成立、紅燈，或 {pair.symbolB || 'B'} 收盤從高點回落就賣出。資金以總資產計算，現金不夠就用剩下的。停損、停利不套用。
-                </div>
-              </>
-            )}
+            {/* 大波段只給已經用到它的策略 (內建 / 匯入的) 看與調整, 不開放新增: 換到半導體以外的市場, 進場時機沒有比隨機好 */}
+            {pair.wave && <WaveEditor pair={pair} wave={pair.wave} onChange={(wave) => setPair({ wave })} />}
             <div className="pair-note muted">
-              兩檔共用一筆資金、同時只持有一檔 (只做多)。持有其中一檔時，另一檔的買進訊號一出現就先賣出、再用賣出所得反手買進；
+              兩檔共用一筆資金、同時只持有一檔 (只做多)。持有其中一檔時，另一檔的買進訊號一出現就先賣出、再用賣出所得買進另一檔；
               空手時哪一檔的買進條件成立就買哪一檔。條件預設各自用該檔自己的 K 線與指標計算，也可以勾選讓 B 改用 A 的指標。
               A 不設買進條件時只當訊號來源，買進持有改以 B 比較。
             </div>
@@ -301,6 +289,7 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
               <div className="pair-leg-head">
                 <span className="rule-title">標的 A</span>
                 <SymbolInput value={pair.symbolA} onChange={(v) => setPair({ symbolA: v })} />
+                <span className="role-tag">{roles!.aTrades ? '會買賣' : roles!.aSignals ? '只看訊號，不買賣' : '沒有用到'}</span>
               </div>
               <RuleGroupEditor title={`${pair.symbolA || 'A'} 買進`} hint="以 A 的 K 線計算" group={s.entry} issues={at('entry')} onChange={(g) => set('entry', g)} />
               <RuleGroupEditor title={`${pair.symbolA || 'A'} 賣出`} hint="持有 A 時，條件成立即賣出" group={s.exit} issues={at('exit')} onChange={(g) => set('exit', g)} />
@@ -309,7 +298,8 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
               <div className="pair-leg-head">
                 <span className="rule-title">標的 B</span>
                 <SymbolInput value={pair.symbolB} onChange={(v) => setPair({ symbolB: v })} />
-                <label className="check" title="勾選後, B 的買賣條件改用 A 的 K 線與指標計算 (例如 SOXS 的進出場看 SOXL 的均線)">
+                <span className="role-tag">{roles!.bTrades ? '會買賣' : '還沒有買進條件'}</span>
+                <label className="check" title="勾選後, B 的買賣條件改用 A 的 K 線與指標計算 (例如 SOXS 的買賣看 SOXL 的均線)">
                   <input type="checkbox" checked={!!pair.bUsesA} onChange={(e) => setPair({ bUsesA: e.target.checked })} /> 用 {pair.symbolA || 'A'} 的指標判斷
                 </label>
               </div>
@@ -336,7 +326,7 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
                     </label>
                     <OptionalPct label="從高點回落賣出" v={pair.trend.trailPct} onChange={(v) => setPair({ trend: { ...pair.trend!, trailPct: v } })} />
                   </div>
-                  <div className="muted">回落以收盤價計算；賣出後要再創新高，或趨勢重新成立才買回。右邊的停損、停利不套用在順勢部位。</div>
+                  <div className="muted">回落以收盤價計算；賣出後要再創新高，或趨勢重新成立才買回。右邊的停損、停利不套用在順勢買進。</div>
                 </>
               )}
             </div>
@@ -352,7 +342,7 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
         </div>
 
         <div className="settings-block">
-          <div className="block-title">資金與部位</div>
+          <div className="block-title">資金</div>
           <label className="field">
             <span>初始資金</span>
             <NumInput value={s.initialCapital} min={1} step={10000} width={110} onChange={(v) => set('initialCapital', v)} />
@@ -400,14 +390,6 @@ export default function StrategyEditor({ strategy: s, issues, onChange, chartSym
               <option value="nextOpen">下一根開盤價</option>
               <option value="close">訊號當根收盤價</option>
             </select>
-          </label>
-          <label className="field">
-            <span>回測起始日</span>
-            <input type="date" className="text" value={s.startDate ?? ''} onChange={(e) => set('startDate', e.target.value || null)} />
-          </label>
-          <label className="field" title="回測到這天 (含) 為止; 空白 = 到最新一根 K 棒. 截止時還沒賣的部位以當天收盤價計算 (持有中)">
-            <span>回測截止日</span>
-            <input type="date" className="text" value={s.endDate ?? ''} min={s.startDate ?? undefined} onChange={(e) => set('endDate', e.target.value || null)} />
           </label>
         </div>
       </div>

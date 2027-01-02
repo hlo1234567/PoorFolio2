@@ -9,6 +9,7 @@ import {
   createChart,
   createSeriesMarkers,
   type IChartApi,
+  type Logical,
   type MouseEventParams,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
@@ -19,6 +20,7 @@ import {
 } from 'lightweight-charts';
 import type { CandleResponse } from '../api';
 import { INDICATOR_MAP, instanceLabel, type IndicatorInstance, type Series } from '../indicators';
+import { barsInBox, barsInTime } from '../boxZoom';
 import { displayParts, type TimeMode } from '../time';
 import type { Trade } from '../strategy/engine';
 import { fmtSigned, fmtTime, REASON, WAVE_COLOR } from './BacktestReport';
@@ -32,6 +34,9 @@ export interface Palette {
 export interface ChartPeer {
   range(from: number, to: number, time: number, index: number): void; // time / index: 對齊用的那根 K 棒
   hover(time: number | null): void;
+  band(span: [number, number] | null): void; // 別張圖正在框選的日期
+  sync(): void; // 把自己的範圍套到其他圖
+  markZoomed(on: boolean): void; // 一起放大 / 還原時, 各自記住或忘掉放大前的範圍
 }
 
 interface Props {
@@ -46,6 +51,10 @@ interface Props {
   onTradeHover?(no: number | null): void; // 滑鼠移到買賣標記上
   onTradeClick?(no: number): void;
   focus?: { time: number; nonce: number } | null; // 捲動到指定時間
+  legendOpen?: boolean; // 左上角主圖指標名稱是否展開
+  onLegendOpen?(open: boolean): void;
+  boxZoom?: boolean; // 拖曳滑鼠改成框選放大 (關閉時按住 Shift 拖曳也可以)
+  linked?: boolean; // 並排的圖表時間軸是否一起移動與放大
   timeMode?: TimeMode; // 盤中 K 棒時間顯示: 交易所時間或本機時區 (只影響顯示)
 }
 
@@ -84,7 +93,7 @@ interface MarkerSpot {
 
 const TF_LABEL: Record<string, string> = { '1M': '月', '1W': '週', '1D': '日', '60m': '60分', '5m': '5分' };
 
-export default function Chart({ data, indicators, palette, onEdit, onRemove, onToggle, trades, onTradeHover, onTradeClick, focus, timeMode = 'exchange', peers }: Props) {
+export default function Chart({ data, indicators, palette, onEdit, onRemove, onToggle, trades, onTradeHover, onTradeClick, focus, timeMode = 'exchange', peers, boxZoom = false, linked = true, legendOpen = true, onLegendOpen }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -102,6 +111,17 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
   const candlesRef = useRef(candles);
   candlesRef.current = candles;
   const selfRef = useRef<ChartPeer | null>(null);
+  // 框選放大: band = 正在框的範圍 (px), zoomed = 放大過, 可以還原
+  const [band, setBand] = useState<{ left: number; width: number; label?: string } | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const zoomRef = useRef({ boxZoom, linked, reset: () => {}, label: (_a: number, _b: number): string => '' });
+  zoomRef.current.boxZoom = boxZoom;
+  zoomRef.current.linked = linked;
+  zoomRef.current.label = (a, b) => {
+    const intraday = data?.tf === '60m' || data?.tf === '5m';
+    const time = (i: number) => fmtTime(candles[i].time, intraday, data?.timezone, timeMode);
+    return `${time(a)} → ${time(b)}　${b - a + 1} 根`;
+  };
 
   // 指標計算結果: uid -> { outputKey -> 數列 }
   const computed = useMemo(() => {
@@ -181,6 +201,8 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     // 兩檔的歷史長度不同, 所以用日期對齊, 不能直接用第幾根
     let pointerIn = false;
     let hoverTime: number | null = null; // 由別張圖帶過來的十字線日期
+    let lastHit: MarkerSpot | null = null;
+    let before: { from: number; to: number } | null = null; // 第一次放大前的範圍
     const self: ChartPeer = {
       range(from, to, time, index) {
         const list = candlesRef.current;
@@ -193,8 +215,25 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
         hoverTime = time;
         const i = time == null ? -1 : candlesRef.current.findIndex((c) => c.time === time);
         setHoverIdx(i < 0 ? null : i);
-        if (i < 0) chart.clearCrosshairPosition();
+        const r = chart.timeScale().getVisibleLogicalRange();
+        // 兩張圖各看各的時間時, 那天可能不在畫面上: 不畫, 否則十字線會卡在邊緣並標出錯的日期
+        if (i < 0 || !r || i < r.from || i > r.to) chart.clearCrosshairPosition();
         else chart.setCrosshairPosition(candlesRef.current[i].close, time as UTCTimestamp, candleRef.current!);
+      },
+      band(span) {
+        const bars = span && barsInTime(candlesRef.current, span[0], span[1]);
+        if (!bars) return setBand(null);
+        const half = chart.timeScale().options().barSpacing / 2;
+        const [x0, x1] = bars.map((i) => chart.timeScale().logicalToCoordinate(i as Logical) ?? 0);
+        const left = Math.max(0, x0 - half);
+        const right = Math.min(chart.timeScale().width(), x1 + half);
+        setBand(right > left ? { left, width: right - left } : null);
+      },
+      sync: () => pushRange(),
+      markZoomed(on) {
+        if (!on) before = null;
+        else before ??= chart.timeScale().getVisibleLogicalRange();
+        setZoomed(!!before);
       },
     };
     selfRef.current = self;
@@ -210,13 +249,75 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     };
     el.addEventListener('pointerenter', onEnter);
     el.addEventListener('pointerleave', onLeave);
-    const pushRange = () => {
-      const r = chart.timeScale().getVisibleLogicalRange();
+    const others = () => (zoomRef.current.linked ? [...(peers?.current ?? [])].filter((p) => p !== self) : []);
+    const pushRange = (r: { from: number; to: number } | null = chart.timeScale().getVisibleLogicalRange()) => {
       const list = candlesRef.current;
       if (!r || !list.length) return;
       const index = Math.min(Math.max(Math.floor(r.to), 0), list.length - 1);
-      peers?.current.forEach((p) => p !== self && p.range(r.from, r.to, list[index].time, index));
+      others().forEach((p) => p.range(r.from, r.to, list[index].time, index));
     };
+    const showRange = (r: { from: number; to: number }) => {
+      chart.priceScale('right').applyOptions({ autoScale: true }); // 手動調過價格軸時, 放大後才不會看不到 K 棒
+      chart.timeScale().setVisibleLogicalRange(r);
+      pushRange(r);
+    };
+    zoomRef.current.reset = () => {
+      if (before) showRange(before);
+      [self, ...others()].forEach((p) => p.markZoomed(false));
+    };
+
+    // 框選放大. 在圖表套件之前攔下滑鼠按下, 它才不會同時拖動畫面
+    let endBox: (() => void) | null = null;
+    const startBox = (e: MouseEvent) => {
+      if (e.button !== 0 || !(zoomRef.current.boxZoom || e.shiftKey) || !candlesRef.current.length) return;
+      const scale = chart.timeScale();
+      const rect = el.getBoundingClientRect();
+      const y = e.clientY - rect.top;
+      const at = (ev: MouseEvent) => Math.min(Math.max(ev.clientX - rect.left, 0), scale.width());
+      if (e.clientX - rect.left > scale.width() || y > rect.height - scale.height()) return; // 價格軸 / 時間軸維持原本的拖曳
+      let edge = 0;
+      for (const p of chart.panes()) {
+        edge += p.getHeight() + 1;
+        if (Math.abs(y - edge) < 5) return; // 副圖分隔線
+      }
+      e.stopPropagation();
+      e.preventDefault();
+      const x0 = at(e);
+      const logical = (x: number) => {
+        const i = scale.coordinateToLogical(x) as number; // 套件只回傳整數, 補回小數才知道有沒有蓋到 K 棒中心
+        return i + (x - (scale.logicalToCoordinate(i as Logical) ?? x)) / scale.options().barSpacing;
+      };
+      const pick = (x: number) => barsInBox(logical(x0), logical(x), candlesRef.current.length);
+      const isDrag = (x: number) => Math.abs(x - x0) >= 5;
+      const move = (ev: MouseEvent) => {
+        const x = at(ev);
+        const bars = isDrag(x) ? pick(x) : null;
+        setBand(isDrag(x) ? { left: Math.min(x0, x), width: Math.abs(x - x0), label: bars ? zoomRef.current.label(...bars) : undefined } : null);
+        others().forEach((p) => p.band(bars && [candlesRef.current[bars[0]].time, candlesRef.current[bars[1]].time]));
+      };
+      const up = (ev: MouseEvent) => {
+        const x = at(ev);
+        endBox?.();
+        if (!isDrag(x)) return void (lastHit && callbacks.current.onTradeClick?.(lastHit.no)); // 沒拖動 = 點一下買賣標記
+        const bars = pick(x);
+        if (!bars) return;
+        [self, ...others()].forEach((p) => p.markZoomed(true));
+        showRange({ from: bars[0] - 0.5, to: bars[1] + 0.5 });
+      };
+      const key = (ev: KeyboardEvent) => ev.key === 'Escape' && endBox?.();
+      endBox = () => {
+        endBox = null;
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        window.removeEventListener('keydown', key);
+        setBand(null);
+        others().forEach((p) => p.band(null));
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+      window.addEventListener('keydown', key);
+    };
+    el.addEventListener('mousedown', startBox, true);
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
       if (pointerIn) pushRange();
       else if (hoverTime != null) self.hover(hoverTime); // 捲動後十字線要跟著同一天移動
@@ -226,7 +327,8 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
       const time = param.point == null ? null : ((param.time as number | undefined) ?? null);
       tellPeers((p) => p.hover(time));
       setHoverIdx(param.logical == null || param.point == null ? null : Math.round(param.logical));
-      const hit = findSpot(param);
+      const hit = endBox ? null : findSpot(param);
+      lastHit = hit;
       setTip(hit && param.point ? { no: hit.no, exit: hit.exit, x: param.point.x, y: param.point.y } : null);
       el.style.cursor = hit ? 'pointer' : '';
       measurePanes();
@@ -247,6 +349,8 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     el.addEventListener('mouseup', onUp);
 
     return () => {
+      endBox?.();
+      el.removeEventListener('mousedown', startBox, true);
       ro.disconnect();
       peers?.current.delete(self);
       el.removeEventListener('pointerenter', onEnter);
@@ -294,10 +398,20 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
       const n = candles.length;
       const from = Math.max(0, n - 150);
       chart.timeScale().setVisibleLogicalRange({ from, to: n + 5 });
-      // 只有主圖換股票時, 並排圖也回到同一段日期
-      if (peers?.current.values().next().value === selfRef.current) peers?.current.forEach((p) => p !== selfRef.current && p.range(from, n + 5, candles[n - 1].time, n - 1));
+      selfRef.current?.markZoomed(false);
+      // 主圖換股票時, 並排圖也回到同一段日期; 並排圖換股票時, 對齊主圖正在看的日期
+      const main = peers?.current.values().next().value;
+      if (linked && main !== selfRef.current) main?.sync();
+      else if (linked) peers?.current.forEach((p) => p !== selfRef.current && p.range(from, n + 5, candles[n - 1].time, n - 1));
     }
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 改回兩圖一起時, 以主圖的範圍為準
+  useEffect(() => {
+    if (!linked || peers?.current.values().next().value !== selfRef.current) return;
+    selfRef.current?.sync();
+    peers?.current.forEach((p) => p !== selfRef.current && p.markZoomed(false));
+  }, [linked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 時間軸與十字線的時間標示 (盤中可改用本機時區, 例如 thinkorswim 設台北時間時)
   useEffect(() => {
@@ -533,9 +647,9 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
     return (
       <div className="trade-tip" style={{ left: tip.x, top: tip.y, transform: `translate(${left ? 'calc(-100% - 14px)' : '14px'}, ${above ? 'calc(-100% - 14px)' : '14px'})` }}>
         <div className="trade-tip-title">第 {t.no} 筆{t.wave ? ' (大波段)' : t.trend ? ' (順勢)' : ''} · {tip.exit ? (long ? '賣出' : '回補') : long ? '買進' : '放空'}</div>
-        <div className={tip.exit ? 'muted' : ''}>進場　{time(t.entryTime)}　{fmtPrice(t.entryPrice)}</div>
+        <div className={tip.exit ? 'muted' : ''}>{long ? '買進' : '放空'}　{time(t.entryTime)}　{fmtPrice(t.entryPrice)}</div>
         <div className={tip.exit ? '' : 'muted'}>
-          {t.exitTime == null ? `持有中　現價 ${fmtPrice(t.exitPrice)}` : `出場　${time(t.exitTime)}　${fmtPrice(t.exitPrice)}　(${REASON[t.exitReason]})`}
+          {t.exitTime == null ? `持有中　現價 ${fmtPrice(t.exitPrice)}` : `${long ? '賣出' : '回補'}　${time(t.exitTime)}　${fmtPrice(t.exitPrice)}　(${REASON[t.exitReason]})`}
         </div>
         <div>損益　<b style={{ color: t.pnl >= 0 ? palette.up : palette.down }}>{fmtSigned(t.pnl)} ({t.pnlPct >= 0 ? '+' : ''}{t.pnlPct.toFixed(2)}%)</b></div>
         <div className="muted trade-tip-hint">點一下看交易明細</div>
@@ -545,7 +659,13 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
 
   return (
     <div className="chart-wrap">
-      <div ref={containerRef} className="chart" />
+      <div ref={containerRef} className={`chart ${boxZoom ? 'box-zoom' : ''}`} />
+      {band && (
+        <div className="zoom-band" style={{ left: band.left, width: band.width }}>
+          {band.label && <span>{band.label}</span>}
+        </div>
+      )}
+      {zoomed && !band && <button className="zoom-reset" title="回到框選放大之前的範圍" onClick={() => zoomRef.current.reset()}>↩ 還原範圍</button>}
       {renderTip()}
       {data && (
         <div className="legend" style={{ top: paneTops[0] + 6 }}>
@@ -600,7 +720,12 @@ export default function Chart({ data, indicators, palette, onEdit, onRemove, onT
               </span>
             )}
           </div>
-          {overlays.map(renderIndicatorRow)}
+          {legendOpen && overlays.map(renderIndicatorRow)}
+          {overlays.length > 0 && (
+            <button className="legend-toggle" title={legendOpen ? '收起指標名稱，不擋住 K 線' : '展開指標名稱'} onClick={() => onLegendOpen?.(!legendOpen)}>
+              {legendOpen ? '▴ 收起' : `▾ 指標 (${overlays.length})`}
+            </button>
+          )}
         </div>
       )}
       {separates.map((inst, i) =>
